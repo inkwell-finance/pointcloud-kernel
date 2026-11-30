@@ -1,0 +1,20 @@
+# .PCD v.7 - Point Cloud Data file format
+VERSION .7
+FIELDS label curvature y z x rgba normal_x normal_y normal_z
+SIZE 1 4 4 4 4 4 4 4 4
+TYPE U F F F F U F F F
+COUNT 1 1 1 1 1 1 1 1 1
+WIDTH 9
+HEIGHT 1
+VIEWPOINT 0 0 0 1 0 0 0
+POINTS 9
+DATA ascii
+0 0.25 -4 -1 2 3362934425 0 -1 0
+1 0.25 -4 -1 -2 3356691950 0 -1 0
+2 0.25 -4 1 2 3365431415 0 -1 0
+3 0.25 -4 1 -2 3359188940 0 -1 0
+4 0.25 -0 0 0 3360437435 0 -1 0
+5 0.25 -1 1 2 3364182920 0 -1 0
+6 0.25 -1 1 -2 3357940445 0 -1 0
+7 0.25 -1 -1 2 3361685930 0 -1 0
+8 0.25 -1 -1 -2 3355443455 0 -1 0

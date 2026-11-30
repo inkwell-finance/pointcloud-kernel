@@ -1,0 +1,10 @@
+/target
+/.pck-cache
+/out
+*.pdb
+/prior-art/
+/evidence/
+__pycache__/
+*.py[cod]
+.env
+.env.*

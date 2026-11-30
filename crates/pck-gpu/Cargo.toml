@@ -1,0 +1,22 @@
+[package]
+name = "pck-gpu"
+description = "pointcloud-kernel GPU kernel: scene buffers, cull and budget, compute rasterization, resolve and post"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pck-core.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+pollster.workspace = true
+thiserror.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+pck-core = { workspace = true, features = ["testing"] }
+naga.workspace = true
+
+[lints]
+workspace = true

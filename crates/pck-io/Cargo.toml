@@ -1,0 +1,21 @@
+[package]
+name = "pck-io"
+description = "pointcloud-kernel importers, exporters, procedural generators and the format registry"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pck-core.workspace = true
+glam.workspace = true
+gltf.workspace = true
+image.workspace = true
+las = { workspace = true, features = ["laz"] }
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

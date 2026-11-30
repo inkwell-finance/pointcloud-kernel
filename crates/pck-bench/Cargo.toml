@@ -1,0 +1,25 @@
+[package]
+name = "pck-bench"
+description = "pointcloud-kernel benchmark harness: paced R/D/L/memory benchmarks and independent throughput ceilings"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pck-core.workspace = true
+pck-io.workspace = true
+pck-bake.workspace = true
+pck-script.workspace = true
+pck-gpu.workspace = true
+pck-engine.workspace = true
+pck-verify.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+rayon.workspace = true
+serde_json.workspace = true
+sysinfo.workspace = true
+wgpu.workspace = true
+
+[lints]
+workspace = true

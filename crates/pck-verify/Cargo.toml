@@ -1,0 +1,25 @@
+[package]
+name = "pck-verify"
+description = "pointcloud-kernel verification harness: workloads, CPU reference oracle, rubric suites and workspace DAG check"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pck-core.workspace = true
+pck-io.workspace = true
+pck-bake.workspace = true
+pck-script.workspace = true
+pck-gpu.workspace = true
+pck-engine.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+image.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wgpu.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,24 @@
+[package]
+name = "pck-core"
+description = "pointcloud-kernel shared contract: asset model, atlas, GPU ABI, hashing, reference sampler, script ISA"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+
+[features]
+# Hand-built atlases and scenes for the tests of this and downstream crates.
+testing = []
+
+[dependencies]
+bytemuck.workspace = true
+core_affinity.workspace = true
+glam.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+naga.workspace = true
+pck-core = { path = ".", features = ["testing"] }
+
+[lints]
+workspace = true

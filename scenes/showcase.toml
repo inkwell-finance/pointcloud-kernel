@@ -1,0 +1,165 @@
+# Showcase: seven objects, each with its own script. Opaque and additive objects share a frame.
+#   hero_morph    opaque  : two parallel timeline branches (spin, torus <-> octahedron morph)
+#   torus_glow    additive: own timeline (roll) and a per-sample colour pulse
+#   orbiter       opaque  : tweens its position along a path with easing
+#   beacon        additive: raises the signal "beat" every 1.5 s
+#   pulse_cube    opaque  : waits for "beat" (awaits the beacon) and pops its scale
+#   loader        opaque  : awaits the asynchronous load of a file asset ("load") while the
+#                           others keep animating, then morphs into it and back
+#   dust          additive: a sphere cloud on a slow clock (speed 0.4)
+# Run:  pck render scenes/showcase.toml --out showcase.png --steps 240 --dt 0.01666667
+#       pck view scenes/showcase.toml
+version = 1
+
+[assets.torus]
+proc = "torus"
+[assets.sphere]
+proc = "sphere"
+[assets.octahedron]
+proc = "octahedron?radius=1&edge_share=0.2"
+[assets.cube]
+path = "../assets/fixtures/cube.obj"
+[assets.scan]
+# a file under assets/, imported and baked on a worker while the scene is already running
+path = "../assets/fixtures/sphere.obj"
+
+[[object]]
+name = "hero_morph"
+source = "torus"
+position = [-2.4, 0.9, 0.0]
+fit = 0.9
+script = '''
+timeline {
+  par {
+    { loop { tween rotation to vec3(0, 360, 0) over 12; set rotation = vec3(0, 0, 0); } }
+    { loop { wait 1.0; morph "octahedron" over 3.0 ease cubic; wait 1.0; morph "torus" over 3.0 ease cubic; } }
+  }
+}
+'''
+
+[[object]]
+name = "torus_glow"
+source = "torus"
+blend = "additive"
+points = 60000.0
+point_size = 2.5
+energy = 0.5
+unlit = true
+position = [2.4, 0.9, 0.0]
+fit = 0.9
+script = '''
+timeline {
+  loop { tween rotation to vec3(0, 0, 360) over 8; set rotation = vec3(0, 0, 0); }
+}
+point {
+  color = a.color * vec3(0.4, 0.8, 1.0) * (0.7 + 0.3 * sin(time * 2 + u_atom * TAU));
+}
+'''
+
+[[object]]
+name = "orbiter"
+source = "sphere"
+position = [0.0, 0.2, 2.5]
+fit = 0.35
+script = '''
+timeline {
+  loop {
+    tween position to vec3(2.4, 0.2, 0.5) over 2.5 ease cubic;
+    tween position to vec3(0.0, 0.2, -2.0) over 2.5 ease cubic;
+    tween position to vec3(-2.4, 0.2, 0.5) over 2.5 ease cubic;
+    tween position to vec3(0.0, 0.2, 2.5) over 2.5 ease cubic;
+  }
+}
+'''
+
+[[object]]
+name = "beacon"
+source = "octahedron"
+blend = "additive"
+points = 30000.0
+point_size = 3.0
+energy = 0.6
+unlit = true
+position = [0.0, 2.2, 0.0]
+fit = 0.5
+script = '''
+timeline {
+  loop { wait 1.5; signal "beat"; }
+}
+point {
+  color = vec3(1.0, 0.6, 0.2);
+  size = 3 + 2 * sin(time * 4);
+}
+'''
+
+[[object]]
+name = "pulse_cube"
+source = "cube"
+position = [0.0, -1.7, 0.0]
+fit = 0.6
+script = '''
+timeline {
+  loop {
+    await "beat";
+    tween scale to 1.35 over 0.12 ease out;
+    tween scale to 1.0 over 0.5 ease cubic;
+  }
+}
+'''
+
+[[object]]
+name = "loader"
+source = "octahedron"
+position = [-2.4, -1.7, 0.0]
+fit = 0.7
+script = '''
+timeline {
+  wait 0.2;
+  load "scan";
+  loop {
+    morph "scan" over 2.0 ease cubic;
+    wait 1.0;
+    morph "octahedron" over 2.0 ease cubic;
+    wait 1.0;
+  }
+}
+'''
+
+[[object]]
+name = "dust"
+source = "sphere"
+blend = "additive"
+points = 40000.0
+point_size = 1.6
+energy = 0.4
+unlit = true
+position = [2.4, -1.7, 0.0]
+fit = 0.8
+speed = 0.4
+script = '''
+timeline {
+  loop { tween rotation to vec3(360, 0, 0) over 10; set rotation = vec3(0, 0, 0); }
+}
+point {
+  color = vec3(0.5, 0.7, 1.0) * (0.5 + 0.5 * noise(a.pos * 3 + time));
+}
+'''
+
+[camera]
+eye = [0.0, 0.8, 8.0]
+target = [0.0, 0.0, 0.0]
+up = [0.0, 1.0, 0.0]
+fov_y_deg = 45.0
+near = 0.1
+far = 100.0
+
+[render]
+width = 1920
+height = 1080
+atoms_log2 = 14
+bloom = true
+bloom_strength = 0.25
+edl = false
+additive = "linear"
+tonemap = "filmic"
+background = [0.004, 0.005, 0.01]

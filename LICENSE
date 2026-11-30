@@ -1,0 +1,41 @@
+Pointcloud Kernel Source-Available License, Version 1.0
+
+Copyright (c) 2026 Inkwell Finance. All rights reserved except as stated below.
+
+1. Noncommercial permission. Subject to these terms, Inkwell Finance grants
+   you a worldwide, royalty-free, nonexclusive license to use, copy, modify,
+   and redistribute the original Pointcloud Kernel materials in this repository,
+   in source or binary form, solely for noncommercial purposes. Personal,
+   educational, research, and evaluation use is permitted only when it is not
+   primarily intended for commercial advantage or monetary compensation.
+
+2. Attribution. If you redistribute the materials, a modified version, or a
+   work that includes them, keep this license and existing copyright and
+   attribution notices, indicate your modifications, and include the following
+   credit in accompanying documentation or another customary location for credits:
+
+   Based on Pointcloud Kernel by Inkwell Finance.
+   https://github.com/inkwell-finance/pointcloud-kernel
+
+   Include these terms with each redistributed copy. Do not imply endorsement.
+
+3. Commercial use. This license grants no commercial rights. Before using the
+   materials for a commercial purpose, including incorporating them into a
+   commercial product or service or using them primarily for commercial
+   advantage, contact Inkwell Finance with a description of the proposed use
+   and obtain a separate written license. Notification alone is not permission.
+   Start a licensing inquiry at:
+   https://github.com/inkwell-finance/pointcloud-kernel/issues/new?title=Commercial%20licensing%20inquiry
+   Request a private channel before disclosing confidential information.
+
+4. Scope. This license does not change the separate terms that apply to any
+   third-party materials or dependencies. It grants no trademark rights.
+
+5. Termination. Your rights under this license terminate automatically if you
+   violate its terms.
+
+6. Disclaimer. THE MATERIALS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+   KIND, EXPRESS OR IMPLIED, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR
+   PURPOSE, AND NON-INFRINGEMENT. TO THE EXTENT PERMITTED BY LAW, INKWELL FINANCE
+   IS NOT LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM OR IN
+   CONNECTION WITH THE MATERIALS OR THEIR USE.

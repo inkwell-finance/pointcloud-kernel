@@ -1,0 +1,18 @@
+[package]
+name = "pck-script"
+description = "pointcloud-kernel scripting: DSL compiler to the shared ISA and the deterministic async timeline runtime"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pck-core.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+naga.workspace = true
+
+[lints]
+workspace = true

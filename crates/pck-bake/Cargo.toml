@@ -1,0 +1,20 @@
+[package]
+name = "pck-bake"
+description = "pointcloud-kernel baking: asset to equal-mass atom atlas, surfel estimation, morph transport"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pck-core.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+pck-core = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

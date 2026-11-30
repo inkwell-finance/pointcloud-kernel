@@ -1,0 +1,24 @@
+ply
+format ascii 1.0
+comment gen_f_pack.py
+element vertex 9
+property float x
+property float y
+property float z
+property float nx
+property float ny
+property float nz
+property uchar red
+property uchar green
+property uchar blue
+property uchar alpha
+end_header
+-2 -1 1 0 0 1 0 255 0 200
+-2 -1 4 0 0 1 13 238 19 200
+-2 1 1 0 0 1 26 221 38 200
+-2 1 4 0 0 1 39 204 57 200
+0 0 0 0 0 1 52 187 76 200
+2 -1 1 0 0 1 65 170 95 200
+2 -1 4 0 0 1 78 153 114 200
+2 1 1 0 0 1 91 136 133 200
+2 1 4 0 0 1 104 119 152 200

@@ -1,0 +1,97 @@
+# Interactive demo for `pck view`: objects wait for keyboard signals and clicks.
+#   pck view scenes/interactive.toml
+# Keys 3..9, 0 and F1..F12 raise the global script signal `key_<name>` (`key_3`, `key_f1`);
+# a left click on an object raises `click_<object name>` (`click_left`, `click_right`).
+# Drag an object with the left mouse button to move it; drag empty space to orbit.
+version = 1
+
+[assets.cube]
+path = "../assets/fixtures/cube.obj"
+
+[assets.octahedron]
+proc = "octahedron?radius=1.0&edge_share=0.25&color=ffc4f9"
+
+[assets.torus]
+proc = "torus"
+
+[assets.sphere]
+proc = "sphere?color=ffd27a"
+
+[[object]]
+name = "left"
+source = "cube"
+points = 1000000.0
+fit = 0.6
+position = [-1.6, 0.0, 0.0]
+script = '''
+timeline {
+  // a click forwards to the key signal, so both do the same thing
+  spawn { loop { await "click_left"; signal "key_3"; } }
+  loop {
+    await "key_3";
+    morph "octahedron" over 1.2;
+    await "key_3";
+    morph "cube" over 1.2;
+  }
+}
+
+point {
+  let e = quintic(clamp(t * 1.55 - seed.w * 0.55, 0, 1));
+  pos = mix(a.pos, b.pos, e) + seed.xyz * sin(e * PI) * 0.1;
+  color = mix(a.color, b.color, e);
+}
+'''
+
+[[object]]
+name = "middle"
+source = "torus"
+points = 1000000.0
+fit = 0.6
+
+script = '''
+timeline {
+  loop {
+    await "key_f1";
+    set scale = vec3(1.4, 1.4, 1.4);
+    wait 0.25;
+    set scale = vec3(1, 1, 1);
+  }
+}
+'''
+
+[[object]]
+name = "right"
+source = "sphere"
+points = 1000000.0
+fit = 0.6
+position = [1.6, 0.0, 0.0]
+script = '''
+timeline {
+  // a click forwards to the key signal, so both do the same thing
+  spawn { loop { await "click_right"; signal "key_4"; } }
+  loop {
+    await "key_4";
+    morph "cube" over 1.0;
+    await "key_4";
+    morph "sphere" over 1.0;
+  }
+}
+
+point {
+  let e = quintic(clamp(t * 1.55 - seed.w * 0.55, 0, 1));
+  pos = mix(a.pos, b.pos, e) + seed.xyz * sin(e * PI) * 0.1;
+  color = mix(a.color, b.color, e);
+}
+'''
+
+[camera]
+eye = [0.0, 0.8, 5.0]
+target = [0.0, 0.0, 0.0]
+up = [0.0, 1.0, 0.0]
+fov_y_deg = 45.0
+near = 0.1
+far = 100.0
+
+[render]
+width = 1280
+height = 720

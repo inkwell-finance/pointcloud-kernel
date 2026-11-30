@@ -1,0 +1,29 @@
+[package]
+name = "pck-cli"
+description = "pointcloud-kernel command line: view, render, bench, verify, convert, info"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "pck"
+path = "src/main.rs"
+
+[dependencies]
+pck-core.workspace = true
+pck-engine.workspace = true
+pck-verify.workspace = true
+pck-bench.workspace = true
+clap.workspace = true
+glam.workspace = true
+image.workspace = true
+mimalloc.workspace = true
+pollster.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,693 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "name": "cube.obj",
+      "format": "obj",
+      "kind": "mesh",
+      "vertex_count": 8,
+      "triangle_count": 12,
+      "point_count": 0,
+      "bounds_min": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "bounds_max": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "has_normals": true,
+      "has_colors": false,
+      "first_position": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "first_color": null,
+      "position_sum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "notes": "6 quads, v/vt/vn, mtllib cube.mtl (Kd 0.8 0.2 0.1); no per-vertex colors; 4 vt, 6 vn"
+    },
+    {
+      "name": "cube_neg.obj",
+      "format": "obj",
+      "kind": "mesh",
+      "vertex_count": 8,
+      "triangle_count": 12,
+      "point_count": 0,
+      "bounds_min": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "bounds_max": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "has_normals": true,
+      "has_colors": false,
+      "first_position": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "first_color": null,
+      "position_sum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "notes": "12 triangles, negative relative indices, v//vn syntax, 6 vn"
+    },
+    {
+      "name": "sphere.obj",
+      "format": "obj",
+      "kind": "mesh",
+      "vertex_count": 114,
+      "triangle_count": 224,
+      "point_count": 0,
+      "bounds_min": [
+        -1.0,
+        -1.0,
+        -1.0
+      ],
+      "bounds_max": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "has_normals": true,
+      "has_colors": false,
+      "first_position": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "first_color": null,
+      "position_sum": [
+        -6.156714993788964e-16,
+        9.797174820681343e-16,
+        6.156715291573985e-16
+      ],
+      "notes": "UV sphere r=1, 16 segments x 8 rings, per-vertex vn, v//vn"
+    },
+    {
+      "name": "cube_ascii.stl",
+      "format": "stl",
+      "kind": "mesh",
+      "vertex_count": 36,
+      "triangle_count": 12,
+      "point_count": 0,
+      "bounds_min": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "bounds_max": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "has_normals": true,
+      "has_colors": false,
+      "first_position": [
+        0.5,
+        -0.5,
+        -0.5
+      ],
+      "first_color": null,
+      "position_sum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "notes": "ASCII STL, 12 facets, vertex_count = 3 per triangle"
+    },
+    {
+      "name": "cube_binary.stl",
+      "format": "stl",
+      "kind": "mesh",
+      "vertex_count": 36,
+      "triangle_count": 12,
+      "point_count": 0,
+      "bounds_min": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "bounds_max": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "has_normals": true,
+      "has_colors": false,
+      "first_position": [
+        0.5,
+        -0.5,
+        -0.5
+      ],
+      "first_color": null,
+      "position_sum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "notes": "binary STL, 50-byte records, 12 triangles"
+    },
+    {
+      "name": "cube_binary_solid.stl",
+      "format": "stl",
+      "kind": "mesh",
+      "vertex_count": 36,
+      "triangle_count": 12,
+      "point_count": 0,
+      "bounds_min": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "bounds_max": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "has_normals": true,
+      "has_colors": false,
+      "first_position": [
+        0.5,
+        -0.5,
+        -0.5
+      ],
+      "first_color": null,
+      "position_sum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "notes": "binary STL whose 80-byte header begins with 'solid' (size check must disambiguate)"
+    },
+    {
+      "name": "cube_ascii.ply",
+      "format": "ply",
+      "kind": "mesh",
+      "vertex_count": 8,
+      "triangle_count": 12,
+      "point_count": 0,
+      "bounds_min": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "bounds_max": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "has_normals": false,
+      "has_colors": true,
+      "first_position": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "first_color": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "position_sum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "notes": "ASCII PLY, 6 quads, uchar rgb, list uchar int"
+    },
+    {
+      "name": "sphere_le.ply",
+      "format": "ply",
+      "kind": "mesh",
+      "vertex_count": 114,
+      "triangle_count": 224,
+      "point_count": 0,
+      "bounds_min": [
+        -1.0,
+        -1.0,
+        -1.0
+      ],
+      "bounds_max": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "has_normals": true,
+      "has_colors": false,
+      "first_position": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "first_color": null,
+      "position_sum": [
+        -6.156714993788964e-16,
+        9.797174820681343e-16,
+        6.156715291573985e-16
+      ],
+      "notes": "binary_little_endian, float nx ny nz, list uchar uint faces"
+    },
+    {
+      "name": "cloud_be.ply",
+      "format": "ply",
+      "kind": "points",
+      "vertex_count": 0,
+      "triangle_count": 0,
+      "point_count": 1000,
+      "bounds_min": [
+        -1.9954676628112793,
+        -1.9961369037628174,
+        -1.9994828701019287
+      ],
+      "bounds_max": [
+        1.9976087808609009,
+        1.9946527481079102,
+        1.9997036457061768
+      ],
+      "has_normals": true,
+      "has_colors": true,
+      "first_position": [
+        0.5624392628669739,
+        0.05869007110595703,
+        -1.9183893203735352
+      ],
+      "first_color": [
+        163,
+        131,
+        5,
+        255
+      ],
+      "position_sum": [
+        30.609447818656918,
+        -3.7314321658341214,
+        26.103410243988037
+      ],
+      "notes": "binary_big_endian, no faces, normals, uchar rgba (alpha 255)"
+    },
+    {
+      "name": "cloud_float_color.ply",
+      "format": "ply",
+      "kind": "points",
+      "vertex_count": 0,
+      "triangle_count": 0,
+      "point_count": 1000,
+      "bounds_min": [
+        -1.9954676628112793,
+        -1.9961369037628174,
+        -1.9994828701019287
+      ],
+      "bounds_max": [
+        1.9976087808609009,
+        1.9946527481079102,
+        1.9997036457061768
+      ],
+      "has_normals": false,
+      "has_colors": true,
+      "first_position": [
+        0.5624392628669739,
+        0.05869007110595703,
+        -1.9183893203735352
+      ],
+      "first_color": [
+        163,
+        131,
+        5,
+        255
+      ],
+      "position_sum": [
+        30.609447818656918,
+        -3.7314321658341214,
+        26.103410243988037
+      ],
+      "notes": "ASCII, float red/green/blue in [0,1] = byte/255; first_color is the byte value"
+    },
+    {
+      "name": "cube.off",
+      "format": "off",
+      "kind": "mesh",
+      "vertex_count": 8,
+      "triangle_count": 12,
+      "point_count": 0,
+      "bounds_min": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "bounds_max": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "has_normals": false,
+      "has_colors": false,
+      "first_position": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "first_color": null,
+      "position_sum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "notes": "OFF, 6 quads"
+    },
+    {
+      "name": "cube.coff",
+      "format": "off",
+      "kind": "mesh",
+      "vertex_count": 8,
+      "triangle_count": 12,
+      "point_count": 0,
+      "bounds_min": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "bounds_max": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "has_normals": false,
+      "has_colors": true,
+      "first_position": [
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "first_color": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "position_sum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "notes": "COFF, per-vertex RGBA 0-255, 6 quads"
+    },
+    {
+      "name": "cloud.xyz",
+      "format": "xyz",
+      "kind": "points",
+      "vertex_count": 0,
+      "triangle_count": 0,
+      "point_count": 1000,
+      "bounds_min": [
+        -1.9954676628112793,
+        -1.9961369037628174,
+        -1.9994828701019287
+      ],
+      "bounds_max": [
+        1.9976087808609009,
+        1.9946527481079102,
+        1.9997036457061768
+      ],
+      "has_normals": false,
+      "has_colors": true,
+      "first_position": [
+        0.5624392628669739,
+        0.05869007110595703,
+        -1.9183893203735352
+      ],
+      "first_color": [
+        163,
+        131,
+        5,
+        255
+      ],
+      "position_sum": [
+        30.609447818656918,
+        -3.7314321658341214,
+        26.103410243988037
+      ],
+      "notes": "whitespace separated x y z r g b, two '#' comment lines"
+    },
+    {
+      "name": "cloud.csv",
+      "format": "xyz",
+      "kind": "points",
+      "vertex_count": 0,
+      "triangle_count": 0,
+      "point_count": 1000,
+      "bounds_min": [
+        -1.9954676628112793,
+        -1.9961369037628174,
+        -1.9994828701019287
+      ],
+      "bounds_max": [
+        1.9976087808609009,
+        1.9946527481079102,
+        1.9997036457061768
+      ],
+      "has_normals": true,
+      "has_colors": false,
+      "first_position": [
+        0.5624392628669739,
+        0.05869007110595703,
+        -1.9183893203735352
+      ],
+      "first_color": null,
+      "position_sum": [
+        30.609447818656918,
+        -3.7314321658341214,
+        26.103410243988037
+      ],
+      "notes": "comma separated x,y,z,nx,ny,nz with one header line"
+    },
+    {
+      "name": "cube.gltf",
+      "format": "gltf",
+      "kind": "scene",
+      "vertex_count": 8,
+      "triangle_count": 12,
+      "point_count": 0,
+      "bounds_min": [
+        9.0,
+        -1.0,
+        -1.0
+      ],
+      "bounds_max": [
+        11.0,
+        1.0,
+        1.0
+      ],
+      "has_normals": true,
+      "has_colors": true,
+      "first_position": [
+        9.0,
+        -1.0,
+        -1.0
+      ],
+      "first_color": [
+        0,
+        0,
+        0,
+        255
+      ],
+      "position_sum": [
+        80.0,
+        0.0,
+        0.0
+      ],
+      "notes": "root node translate (10,0,0), child node scale 2 holding the mesh; indexed TRIANGLES uint16, COLOR_0 normalized ubyte vec4; external cube.bin"
+    },
+    {
+      "name": "scene.glb",
+      "format": "gltf",
+      "kind": "scene",
+      "vertex_count": 122,
+      "triangle_count": 236,
+      "point_count": 100,
+      "bounds_min": [
+        -7.994218349456787,
+        -1.9716399908065796,
+        -1.9480547904968262
+      ],
+      "bounds_max": [
+        4.5,
+        1.9946527481079102,
+        1.9997036457061768
+      ],
+      "has_normals": true,
+      "has_colors": true,
+      "first_position": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "first_color": null,
+      "position_sum": [
+        -563.7809385769069,
+        -4.884058837196789,
+        8.277217864990234
+      ],
+      "notes": "GLB; nodes: sphere (baseColorFactor 0.2 0.4 0.8 1) at origin, cube (4x4 PNG base-color texture, TEXCOORD_0) translated (4,0,0), POINTS node (first 100 cloud points, COLOR_0) translated (-6,0,0); vertex_count counts triangle-mesh vertices only; first_color null (first vertex is the uncolored sphere pole); position_sum covers mesh vertices and points",
+      "mesh_count": 3,
+      "node_count": 3,
+      "texture_size": 4
+    },
+    {
+      "name": "cloud_12.las",
+      "format": "las",
+      "kind": "points",
+      "vertex_count": 0,
+      "triangle_count": 0,
+      "point_count": 1000,
+      "bounds_min": [
+        499998.005,
+        4099998.004,
+        98.001
+      ],
+      "bounds_max": [
+        500001.998,
+        4100001.995,
+        102.0
+      ],
+      "has_normals": false,
+      "has_colors": true,
+      "first_position": [
+        500000.562,
+        4100000.059,
+        98.082
+      ],
+      "first_color": [
+        163,
+        131,
+        5,
+        255
+      ],
+      "position_sum": [
+        500000030.605,
+        4099999996.27,
+        100026.095
+      ],
+      "notes": "LAS 1.2, PDRF 2 (26 bytes), scale 0.001, offset (500000,4100000,100); 16-bit rgb = byte*257; bounds/sum use the quantized stored coordinates"
+    },
+    {
+      "name": "cloud_14.las",
+      "format": "las",
+      "kind": "points",
+      "vertex_count": 0,
+      "triangle_count": 0,
+      "point_count": 1000,
+      "bounds_min": [
+        499998.005,
+        4099998.004,
+        98.001
+      ],
+      "bounds_max": [
+        500001.998,
+        4100001.995,
+        102.0
+      ],
+      "has_normals": false,
+      "has_colors": true,
+      "first_position": [
+        500000.562,
+        4100000.059,
+        98.082
+      ],
+      "first_color": [
+        163,
+        131,
+        5,
+        255
+      ],
+      "position_sum": [
+        500000030.605,
+        4099999996.27,
+        100026.095
+      ],
+      "notes": "LAS 1.4, PDRF 7 (36 bytes), 375-byte header, 64-bit point count = N; legacy 32-bit count and legacy by-return fields are 0 as the spec requires for PDRF 6-10; global encoding WKT bit set, no CRS VLR; same content as cloud_12.las"
+    },
+    {
+      "name": "cloud_ascii.pcd",
+      "format": "pcd",
+      "kind": "points",
+      "vertex_count": 0,
+      "triangle_count": 0,
+      "point_count": 1000,
+      "bounds_min": [
+        -1.9954676628112793,
+        -1.9961369037628174,
+        -1.9994828701019287
+      ],
+      "bounds_max": [
+        1.9976087808609009,
+        1.9946527481079102,
+        1.9997036457061768
+      ],
+      "has_normals": false,
+      "has_colors": true,
+      "first_position": [
+        0.5624392628669739,
+        0.05869007110595703,
+        -1.9183893203735352
+      ],
+      "first_color": [
+        163,
+        131,
+        5,
+        255
+      ],
+      "position_sum": [
+        30.609447818656918,
+        -3.7314321658341214,
+        26.103410243988037
+      ],
+      "notes": "FIELDS x y z rgb; rgb is the uint32 0x00RRGGBB bit pattern reinterpreted as float32 (values are tiny denormals), written as ASCII floats"
+    },
+    {
+      "name": "cloud_binary.pcd",
+      "format": "pcd",
+      "kind": "points",
+      "vertex_count": 0,
+      "triangle_count": 0,
+      "point_count": 1000,
+      "bounds_min": [
+        -1.9954676628112793,
+        -1.9961369037628174,
+        -1.9994828701019287
+      ],
+      "bounds_max": [
+        1.9976087808609009,
+        1.9946527481079102,
+        1.9997036457061768
+      ],
+      "has_normals": true,
+      "has_colors": false,
+      "first_position": [
+        0.5624392628669739,
+        0.05869007110595703,
+        -1.9183893203735352
+      ],
+      "first_color": null,
+      "position_sum": [
+        30.609447818656918,
+        -3.7314321658341214,
+        26.103410243988037
+      ],
+      "notes": "DATA binary, FIELDS x y z normal_x normal_y normal_z, little endian float32"
+    }
+  ]
+}
