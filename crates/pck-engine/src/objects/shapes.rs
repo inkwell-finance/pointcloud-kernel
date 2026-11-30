@@ -222,6 +222,44 @@ impl ObjectTable {
         Ok(())
     }
 
+    /// Replaces only the point program (and description) of object `id` in place without
+    /// changing its runtime id or disturbing morph permutations, identity maps or cached asset
+    /// handles.
+    ///
+    /// Acquires the new code and constant-pool heap slots before mutating any state, so an error
+    /// leaves the table completely intact. Releases the old code and pool slots only after the
+    /// swap, so identical shapes or pools reuse their heap slots without re-uploading. Preserves
+    /// [`ObjectTable::ascending`].
+    pub fn replace_point(
+        &mut self,
+        ctx: &GpuContext,
+        scene: &mut SceneBuffers,
+        id: ObjectId,
+        desc: &ObjectDesc,
+        script: &CompiledScript,
+    ) -> Result<(), EngineError> {
+        let slot = self.slot(id)?;
+        let (code_base, pool_base) = self.acquire_script(ctx, scene, script)?;
+        let point = &script.point;
+        let entry = &mut self.entries[slot];
+        let old_shape = entry.shape;
+        let old_pool = std::mem::replace(&mut entry.pool, point.pool.clone());
+        entry.desc = desc.clone();
+        entry.code_base = code_base;
+        entry.code_len = point.code.len() as u32;
+        entry.pool_base = pool_base;
+        entry.shape = (!point.code.is_empty()).then_some(point.shape_hash);
+        entry.bound_k = point.bound;
+        entry.uses_b = point.uses_b;
+        entry.reads_time = point.reads_time;
+        entry.placed = None;
+        entry.out_ver = 0;
+        self.blends[usize::from(desc.blend == BlendDesc::Additive)] = true;
+        self.release_code(old_shape);
+        self.release_pool(&old_pool);
+        Ok(())
+    }
+
     /// The table slot (index into the GPU object records) of `id`.
     pub fn slot_of(&self, id: ObjectId) -> Option<usize> {
         self.index.get(&id).copied()

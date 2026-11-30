@@ -122,6 +122,22 @@ fn pck_cos(x: f32) -> f32 {
     return v;
 }
 
+fn pck_sin2(v: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(pck_sin(v.x), pck_sin(v.y));
+}
+
+fn pck_cos2(v: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(pck_cos(v.x), pck_cos(v.y));
+}
+
+fn pck_sin3(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(pck_sin(v.x), pck_sin(v.y), pck_sin(v.z));
+}
+
+fn pck_cos3(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(pck_cos(v.x), pck_cos(v.y), pck_cos(v.z));
+}
+
 fn pck_sin4(v: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(pck_sin(v.x), pck_sin(v.y), pck_sin(v.z), pck_sin(v.w));
 }

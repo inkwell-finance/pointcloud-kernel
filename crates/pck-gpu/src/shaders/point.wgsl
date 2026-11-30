@@ -15,6 +15,24 @@ struct JitOut {
     r2: vec4<f32>,
 }
 
+//#if JIT_STAGED
+{{POINT_STAGED_DECLS}}
+//#endif
+
+//#if RASTER_WG_HOIST
+var<workgroup> wg_obj_hoist: ObjHoist;
+
+fn pck_get_obj_hoist(object_index: u32, pool_base: u32) -> ObjHoist {
+    return wg_obj_hoist;
+}
+//#endif
+
+//#if PROBE_OBJ_HOIST
+fn pck_get_obj_hoist(object_index: u32, pool_base: u32) -> ObjHoist {
+    return point_program_obj(object_index, pool_base);
+}
+//#endif
+
 //#if JIT_SCALAR
 fn point_program_eval(
     a: SurfacePoint,
@@ -29,6 +47,9 @@ fn point_program_eval(
 ) -> JitOut {
 {{POINT_PROGRAM}}
 }
+//#endif
+
+//#if NO_ARRAY_PROG
 //#else
 fn point_program(r: ptr<function, array<vec4<f32>, 32>>, object_index: u32, pool_base: u32) { {{POINT_PROGRAM}} }
 
@@ -126,7 +147,77 @@ struct LeafCtx {
     b_prim: u32,
     b_frag: u32,
     b_count: u32,
+//#if JIT_LEAF_HOIST
+    hoist: LeafHoist,
+//#endif
 }
+
+//#if JIT_SKIP_B
+fn eval_scripted_b(c: LeafCtx, a: SurfacePoint, luv: vec2<f32>, r2: f32, r3: f32) -> SurfacePoint {
+    return a;
+}
+//#else
+fn eval_scripted_b(c: LeafCtx, a: SurfacePoint, luv: vec2<f32>, r2: f32, r3: f32) -> SurfacePoint {
+    var b = a;
+    if (c.morphing) {
+        let o = &objects[c.object_index];
+        if (c.proxy) {
+            b = sample_prim(c.b_prim, true, r3, r2);
+        } else {
+            b = sample_leaf_frags(c.b_prim, c.b_frag, c.b_count, luv.x, luv.y);
+        }
+        b = point_to_world((*o).model_b, (*o).norm_b, b);
+    }
+    return b;
+}
+//#endif
+
+//#if JIT_STAGED_LEAF
+fn point_program_eval_leaf(
+    c: LeafCtx,
+    a: SurfacePoint,
+    b: SurfacePoint,
+    seed: vec4<f32>,
+    anim_xy: vec2<f32>,
+    u: f32,
+    pool_base: u32,
+) -> JitOut {
+    return point_program_eval_staged(
+        a, b, c.point_size, seed, anim_xy, c.ident_u, u, c.object_index, pool_base, c.hoist,
+    );
+}
+//#endif
+//#if JIT_STAGED_NOLEAF
+fn point_program_eval_leaf(
+    c: LeafCtx,
+    a: SurfacePoint,
+    b: SurfacePoint,
+    seed: vec4<f32>,
+    anim_xy: vec2<f32>,
+    u: f32,
+    pool_base: u32,
+) -> JitOut {
+    return point_program_eval_staged(
+        a, b, c.point_size, seed, anim_xy, c.ident_u, u, c.object_index, pool_base,
+    );
+}
+//#endif
+//#if JIT_STAGED
+//#else
+fn point_program_eval_leaf(
+    c: LeafCtx,
+    a: SurfacePoint,
+    b: SurfacePoint,
+    seed: vec4<f32>,
+    anim_xy: vec2<f32>,
+    u: f32,
+    pool_base: u32,
+) -> JitOut {
+    return point_program_eval(
+        a, b, c.point_size, seed, anim_xy, c.ident_u, u, c.object_index, pool_base,
+    );
+}
+//#endif
 
 // proxy_node == NONE: exact sampling of the leaf surface.
 fn leaf_begin(object_index: u32, leaf: u32, proxy_node: u32) -> LeafCtx {
@@ -179,6 +270,15 @@ fn leaf_begin(object_index: u32, leaf: u32, proxy_node: u32) -> LeafCtx {
         }
     }
     c.empty = !c.proxy && (c.a_count == 0u || (c.morphing && c.b_count == 0u));
+//#if JIT_LEAF_HOIST
+    if (!c.empty && c.program_len != 0u) {
+        var pb = 0u;
+        if ((*o).ext.x != NONE) {
+            pb = (*o).ext.x;
+        }
+        c.hoist = point_program_leaf(c.ident_u, object_index, pb);
+    }
+//#endif
     return c;
 }
 
@@ -276,29 +376,19 @@ fn eval_in_leaf(c: LeafCtx, j: u32) -> PointEval {
 
     let o = &objects[c.object_index];
     let u = min((f32(j) + 0.5) * c.u_scale, 0.99999994);
-    var b = a;
-    if (c.morphing) {
-        if (c.proxy) {
-            b = sample_prim(c.b_prim, true, seed.r3, seed.r2);
-        } else {
-            b = sample_leaf_frags(c.b_prim, c.b_frag, c.b_count, luv.x, luv.y);
-        }
-        b = point_to_world((*o).model_b, (*o).norm_b, b);
-    }
+    let b = eval_scripted_b(c, a, luv, seed.r2, seed.r3);
 
     var pool_base = 0u;
     if ((*o).ext.x != NONE) {
         pool_base = (*o).ext.x;
     }
-    let res = point_program_eval(
+    let res = point_program_eval_leaf(
+        c,
         a,
         b,
-        c.point_size,
         vec4<f32>(seed.dir, seed.w),
         vec2<f32>((*o).anim.x, (*o).anim.y),
-        c.ident_u,
         u,
-        c.object_index,
         pool_base,
     );
 

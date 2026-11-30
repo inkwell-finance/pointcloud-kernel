@@ -494,7 +494,7 @@ impl Targets {
             .collect())
     }
 
-    /// Per-pixel FAST payload (packed rgba8).
+    /// Per-pixel FAST payload (packed linear RGB9E5).
     pub fn read_payload(&self, ctx: &GpuContext) -> Result<Vec<u32>, GpuError> {
         let n = self.pixels();
         if self.int64 {

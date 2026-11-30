@@ -27,12 +27,14 @@ fn select(groups: &[GroupDesc], blend: Blend) -> impl Iterator<Item = (u32, Prog
 }
 
 impl Kernel {
-    /// Validates the frame, grows the budget scratch and uploads the globals.
+    /// Validates the frame, ensures any needed variants of registered JIT programs are compiled,
+    /// grows the budget scratch and uploads the globals.
     fn prepare(
         &mut self,
         ctx: &GpuContext,
         scene: &SceneBuffers,
         frame: &FrameParams<'_>,
+        for_capture: bool,
     ) -> Result<(), GpuError> {
         if frame.groups.len() > MAX_GROUPS as usize {
             return Err(GpuError::InvalidInput(format!(
@@ -42,11 +44,16 @@ impl Kernel {
         }
         for g in frame.groups {
             if let Program::Jit(h) = g.program {
-                if !self.raster.has_program(h) {
-                    return Err(GpuError::InvalidInput(format!(
-                        "group program Jit({h:#x}) is not installed"
-                    )));
-                }
+                let needed = if for_capture {
+                    vec![RasterVariant::Capture]
+                } else {
+                    self.needed_variants_for(
+                        frame.mode,
+                        g.blend == Blend::Opaque,
+                        g.blend == Blend::Additive,
+                    )
+                };
+                self.ensure_program_variants(h, &needed)?;
             }
         }
         let vp = frame.globals.viewport;
@@ -183,7 +190,7 @@ impl Kernel {
         frame: &FrameParams<'_>,
     ) -> Result<wgpu::SubmissionIndex, GpuError> {
         let cost = Cost::new();
-        self.prepare(ctx, scene, frame)?;
+        self.prepare(ctx, scene, frame, false)?;
         let has_additive = frame.groups.iter().any(|g| g.blend == Blend::Additive);
         let hq = frame.mode == RasterMode::Hq;
         let need_acc = hq || !self.targets.int64();
@@ -291,7 +298,7 @@ impl Kernel {
         scene: &SceneBuffers,
         frame: &FrameParams<'_>,
     ) -> Result<Vec<CaptureRecord>, GpuError> {
-        self.prepare(ctx, scene, frame)?;
+        self.prepare(ctx, scene, frame, true)?;
         let mut encoder = ctx
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {

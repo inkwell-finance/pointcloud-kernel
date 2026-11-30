@@ -32,6 +32,8 @@ pub struct ContextOptions {
     pub backends: Option<wgpu::Backends>,
     /// Accept CPU / software adapters.
     pub allow_software: bool,
+    /// Optional pipeline cache shared across compute pipeline creations.
+    pub pipeline_cache: Option<Arc<wgpu::PipelineCache>>,
 }
 
 /// What the device actually provides.
@@ -43,6 +45,8 @@ pub struct GpuCaps {
     pub subgroups: bool,
     /// Timestamp queries were enabled on the device.
     pub timestamp_query: bool,
+    /// Pipeline binary caching (`Features::PIPELINE_CACHE`) was enabled on the device.
+    pub pipeline_cache: bool,
     /// Largest single buffer in bytes.
     pub max_buffer_size: u64,
     /// Largest storage buffer binding in bytes.
@@ -211,6 +215,7 @@ pub struct GpuContext {
     pub caps: GpuCaps,
     /// Memory accounting for buffers and textures made through this context.
     pub ledger: MemoryLedger,
+    pipeline_cache: Option<Arc<wgpu::PipelineCache>>,
     device_error: Arc<Mutex<Option<String>>>,
 }
 
@@ -310,6 +315,10 @@ impl GpuContext {
                 features |= wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
             }
         }
+        let pipeline_cache = have.contains(wgpu::Features::PIPELINE_CACHE);
+        if pipeline_cache {
+            features |= wgpu::Features::PIPELINE_CACHE;
+        }
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("pck-device"),
@@ -328,6 +337,7 @@ impl GpuContext {
             int64_atomics,
             subgroups,
             timestamp_query,
+            pipeline_cache,
             max_buffer_size: limits.max_buffer_size,
             max_storage_binding: limits.max_storage_buffer_binding_size,
             adapter_name: info.name.clone(),
@@ -341,8 +351,19 @@ impl GpuContext {
             queue,
             caps,
             ledger: MemoryLedger::new(opts.memory_budget_bytes),
+            pipeline_cache: opts.pipeline_cache.clone(),
             device_error,
         })
+    }
+
+    /// Optional shared pipeline cache configured in [`ContextOptions`].
+    pub fn pipeline_cache(&self) -> Option<&wgpu::PipelineCache> {
+        self.pipeline_cache.as_deref()
+    }
+
+    /// Cloned `Arc` handle to the optional pipeline cache, for background compilers.
+    pub(crate) fn pipeline_cache_arc(&self) -> Option<Arc<wgpu::PipelineCache>> {
+        self.pipeline_cache.clone()
     }
 
     /// Takes the last uncaptured device error message, if any.

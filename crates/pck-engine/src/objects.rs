@@ -42,8 +42,9 @@ pub struct FrameInputs<'a> {
     pub camera: &'a Camera,
     /// Render settings.
     pub render: &'a RenderDesc,
-    /// Whether the specialized program of a shape hash is installed.
-    pub jit_ready: &'a dyn Fn(u64) -> bool,
+    /// Whether the specialized program of a `(shape_hash, additive)` pair has every raster variant
+    /// needed for the current frame installed.
+    pub jit_ready: &'a dyn Fn(u64, bool) -> bool,
     /// Changes whenever an asset becomes ready or a transport is installed; cached
     /// asset-dependent results of objects whose assets were already resolved stay valid, the
     /// others are looked up again.
@@ -207,6 +208,28 @@ impl ObjectTable {
     /// Distinct non-empty shape programs in first-use order.
     pub fn programs(&self) -> Vec<ProgramInfo> {
         self.programs.clone()
+    }
+
+    /// Returns `(has_opaque, has_additive)` across all objects using `shape_hash`.
+    pub fn program_blends(&self, shape_hash: u64) -> (bool, bool) {
+        let mut has_opaque = false;
+        let mut has_additive = false;
+        for entry in &self.entries {
+            if entry.shape == Some(shape_hash) {
+                if entry.desc.blend == BlendDesc::Additive {
+                    has_additive = true;
+                } else {
+                    has_opaque = true;
+                }
+            }
+        }
+        (has_opaque, has_additive)
+    }
+
+    /// Runtime id and name of the object at table slot `slot`, if in range.
+    pub fn slot_entry(&self, slot: usize) -> Option<(ObjectId, &str)> {
+        let entry = self.entries.get(slot)?;
+        Some((entry.id, entry.desc.name.as_str()))
     }
 
     /// Reacts to a runtime event: morph start installs the transport permutation, morph
@@ -382,7 +405,7 @@ impl ObjectTable {
             assets,
             camera,
             render,
-            jit_ready,
+            jit_ready: &|hash, _| jit_ready(hash),
             asset_epoch: self.legacy_epoch,
             canonical: false,
         };

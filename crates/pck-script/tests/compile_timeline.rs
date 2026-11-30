@@ -169,16 +169,24 @@ fn limits() {
     assert!(!c.point.code.is_empty());
     assert_eq!(out[2][3], 29.0);
     assert!(is_limit(&chain(40)));
-    let lets = |n: usize| -> String {
+    let live_lets = |n: usize| -> String {
         let mut s = String::from("point {\n");
         for i in 0..n {
-            s.push_str(&format!("  let v{i} = seed * {i}.5;\n"));
+            s.push_str(&format!("  let v{i} = noise(a.pos + {i}.5);\n"));
         }
-        s.push_str("  pos = v0.xyz;\n}");
+        let sum = (0..n)
+            .map(|i| format!("v{i}"))
+            .collect::<Vec<_>>()
+            .join(" + ");
+        let prod = (0..n)
+            .map(|i| format!("v{i} * s"))
+            .collect::<Vec<_>>()
+            .join(" + ");
+        s.push_str(&format!("  let s = sin({sum});\n  alpha = {prod};\n}}"));
         s
     };
-    compile(&lets(8)).unwrap();
-    assert!(is_limit(&lets(40)));
+    compile(&live_lets(8)).unwrap();
+    assert!(is_limit(&live_lets(20)));
 }
 
 #[test]

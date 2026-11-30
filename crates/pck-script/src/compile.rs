@@ -7,6 +7,7 @@
 
 mod cg;
 mod point;
+mod ssa;
 mod timeline;
 mod util;
 

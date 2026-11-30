@@ -1,14 +1,14 @@
-//! Point-block compilation: statements to one straight-line ISA program.
+//! Point-block compilation: statements to one straight-line ISA program via typed SSA.
 //!
-//! Statements only read `r0..r15` (the entry registers) and write scratch registers. The
-//! epilogue alone writes `r0..r2`, so an output the script never assigns keeps its entry value.
+//! Statements and built-in default morphs are lowered into the same [`SsaFunc`], optimized
+//! (constant folding, algebraic/strength reduction, GVN/CSE, DCE, frequency ordering), and
+//! register-allocated over `r16..r31` before emitting the `r0..r2` epilogue.
 
 use std::collections::HashMap;
 
-use pck_core::isa;
-
-use super::cg::{Cg, Mode, Own, Val};
-use super::util::{check_len, type_err};
+use super::cg::{Cg, Mode, Val};
+use super::ssa::{self, op_by_name, InputId, PointOutputs};
+use super::util::type_err;
 use crate::error::ScriptError;
 use crate::ir::{ParamDecl, PointProgram, Ty};
 use crate::parser::{AssignOp, BinOp, FnDef, OutKind, PStmt, PStmtKind, PointBlock};
@@ -16,7 +16,7 @@ use crate::parser::{AssignOp, BinOp, FnDef, OutKind, PStmt, PStmtKind, PointBloc
 /// Default `bound` of a program that writes `pos`.
 const DEFAULT_POS_BOUND: f32 = 0.5;
 
-/// Current value of each output, `None` until first assigned.
+/// Current SSA value of each output, `None` until first assigned.
 #[derive(Default)]
 struct Outs {
     pos: Option<Val>,
@@ -55,24 +55,20 @@ fn out_type(out: OutKind) -> Ty {
     }
 }
 
-/// The value an output has on entry to the block.
-fn entry_value(cg: &mut Cg, out: OutKind) -> Result<Val, ScriptError> {
-    let borrowed = |reg| Val {
-        reg,
-        ty: Ty::Vec3,
-        own: Own::Borrowed,
+/// The entry-register SSA input corresponding to an unassigned output.
+fn entry_value(cg: &mut Cg<'_>, out: OutKind) -> Result<Val, ScriptError> {
+    let inp = match out {
+        OutKind::Pos => InputId::APos,
+        OutKind::Normal => InputId::ANormal,
+        OutKind::Color => InputId::AColor,
+        OutKind::Alpha => InputId::AAlpha,
+        OutKind::Size => InputId::Size,
     };
-    match out {
-        OutKind::Pos => Ok(borrowed(0)),
-        OutKind::Normal => Ok(borrowed(1)),
-        OutKind::Color => Ok(borrowed(2)),
-        OutKind::Alpha => cg.splat_lane(2, 3),
-        OutKind::Size => cg.splat_lane(0, 3),
-    }
+    cg.input(inp, inp.default_ty())
 }
 
 fn assign(
-    cg: &mut Cg,
+    cg: &mut Cg<'_>,
     outs: &mut Outs,
     stmt: &PStmt,
     out: OutKind,
@@ -84,10 +80,7 @@ fn assign(
         cg.gen(value)?
     } else {
         let current = match *outs.slot(out) {
-            Some(v) => Val {
-                own: Own::Borrowed,
-                ..v
-            },
+            Some(v) => v,
             None => entry_value(cg, out)?,
         };
         let rhs = cg.gen(value)?;
@@ -109,112 +102,80 @@ fn assign(
             ),
         ));
     }
-    if let Some(old) = outs.slot(out).replace(new) {
-        cg.release(old);
+    *outs.slot(out) = Some(new);
+    if out == OutKind::Size {
+        cg.set_current_size(new);
     }
     Ok(())
 }
 
-/// Writes the final values to `r0..r2`; outputs that were never assigned stay untouched.
-fn epilogue(cg: &mut Cg, outs: &mut Outs) -> Result<(), ScriptError> {
-    // A value that is already its destination is a no-op; any other value living in a register
-    // the epilogue writes is copied first so no write can clobber a later read.
-    for (slot, home) in [
-        (&mut outs.pos, 0u8),
-        (&mut outs.normal, 1),
-        (&mut outs.color, 2),
-    ] {
-        if let Some(v) = *slot {
-            if v.reg == home && v.ty == Ty::Vec3 {
-                *slot = None;
-            } else if v.reg <= 2 {
-                *slot = Some(cg.copy(v)?);
-            }
-        }
-    }
-    let route = |home: u8, xyz: Option<Val>, w: Option<Val>| (home, xyz, w);
-    let r0 = route(0, outs.pos, outs.size);
-    let r2 = route(2, outs.color, outs.alpha);
-    if let Some(n) = outs.normal {
-        cg.emit("mov", 1, &[n.reg], &[])?;
-    }
-    // One `xyz_w(xyz source, w source)` per register whose lanes are replaced; a missing
-    // source is the register itself, which keeps that part at its entry value.
-    for (home, xyz, w) in [r0, r2] {
-        if xyz.is_some() || w.is_some() {
-            let a = xyz.map_or(home, |v| v.reg);
-            let b = w.map_or(home, |v| v.reg);
-            cg.emit("xyz_w", home, &[a, b], &[])?;
-        }
-    }
-    Ok(())
-}
-
-/// How an unassigned output register takes the built-in morph.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Blend {
-    /// `mix(A, B, t)` over the whole register.
-    Full,
-    /// `mix` over xyz, lane w left at the register's own value.
-    Masked,
-    /// `mix` over lane w only, xyz left at the register's own value.
-    AlphaOnly,
-    /// `normalize3(mix(A, B, t))` over xyz, lane w left at the register's own value.
-    Normal,
-}
-
-/// Emits one default in place: register `home` (shape A's value) becomes the blend toward `other`
-/// (the matching shape B register) at `t = r7.x`. Plain ISA ops with explicit registers: no name
-/// resolution, so user functions and params cannot change it.
-fn emit_default(cg: &mut Cg, home: u8, other: u8, kind: Blend) -> Result<(), ScriptError> {
-    cg.reset_scratch();
-    let ts = cg.alloc()?;
-    cg.emit("swizzle", ts, &[7], &[0])?;
-    let m = cg.alloc()?;
-    cg.emit("mix", m, &[home, other, ts], &[])?;
-    if kind == Blend::Normal {
-        cg.emit("normalize3", m, &[m], &[])?;
-    }
-    match kind {
-        Blend::Full => cg.emit("mov", home, &[m], &[]),
-        Blend::Masked | Blend::Normal => cg.emit("xyz_w", home, &[m, home], &[]),
-        Blend::AlphaOnly => cg.emit("xyz_w", home, &[home, m], &[]),
-    }
-}
-
-/// Every output among `pos`, `normal`, `color`, `alpha` that the `point` block never assigns
-/// takes the built-in morph value independently. Runs after the epilogue, when every user
-/// temporary is dead and every assigned output sits in its output register; each default reads
-/// only its own unassigned register, the matching `b` register `r3..r5` and `t` in `r7`, none of
-/// which the epilogue writes, so it needs at most a few scratch registers out of all sixteen.
-fn fill_defaults(cg: &mut Cg, block: &PointBlock) -> Result<(), ScriptError> {
-    let mentioned = |o: OutKind| {
-        block
-            .stmts
-            .iter()
-            .any(|s| matches!(&s.kind, PStmtKind::Assign { out, .. } if *out == o))
+/// Lowers independent built-in morph defaults for every unassigned output among `pos`, `normal`,
+/// `color`, `alpha` directly into `cg.func` using structural ISA ops (bypassing user function and
+/// param names), so GVN shares `t` and blends across user code and defaults.
+fn fill_defaults(cg: &mut Cg<'_>, outs: &Outs) -> Result<PointOutputs, ScriptError> {
+    let size = match outs.size {
+        Some(v) => v.id,
+        None => cg.func.push_input(InputId::Size, Ty::Scalar)?,
     };
-    let has_pos = mentioned(OutKind::Pos);
-    let has_normal = mentioned(OutKind::Normal);
-    let has_color = mentioned(OutKind::Color);
-    let has_alpha = mentioned(OutKind::Alpha);
-    if has_pos && has_normal && has_color && has_alpha {
-        return Ok(());
+    if let (Some(p), Some(n), Some(c), Some(a)) = (outs.pos, outs.normal, outs.color, outs.alpha) {
+        return Ok(PointOutputs {
+            pos: p.id,
+            size,
+            normal: n.id,
+            normal_preserve_w: false,
+            color: c.id,
+            alpha: a.id,
+        });
     }
+
     cg.uses_b = true;
-    if !has_pos {
-        emit_default(cg, 0, 3, Blend::Masked)?;
-    }
-    if !has_normal {
-        emit_default(cg, 1, 4, Blend::Normal)?;
-    }
-    match (has_color, has_alpha) {
-        (false, false) => emit_default(cg, 2, 5, Blend::Full)?,
-        (false, true) => emit_default(cg, 2, 5, Blend::Masked)?,
-        (true, false) => emit_default(cg, 2, 5, Blend::AlphaOnly)?,
-        (true, true) => {}
-    }
-    Ok(())
+    let mix = op_by_name("mix")?;
+    let normalize3 = op_by_name("normalize3")?;
+    let t = cg.func.push_input(InputId::T, Ty::Scalar)?;
+
+    let pos = match outs.pos {
+        Some(v) => v.id,
+        None => {
+            let a = cg.func.push_input(InputId::APos, Ty::Vec3)?;
+            let b = cg.func.push_input(InputId::BPos, Ty::Vec3)?;
+            cg.func.push_isa_unchecked(mix, &[a, b, t], 0, Ty::Vec3)?
+        }
+    };
+
+    let (normal, normal_preserve_w) = match outs.normal {
+        Some(v) => (v.id, false),
+        None => {
+            let a = cg.func.push_input(InputId::ANormal, Ty::Vec3)?;
+            let b = cg.func.push_input(InputId::BNormal, Ty::Vec3)?;
+            let blended = cg.func.push_isa_unchecked(mix, &[a, b, t], 0, Ty::Vec3)?;
+            let unit = cg
+                .func
+                .push_isa_unchecked(normalize3, &[blended], 0, Ty::Vec3)?;
+            (unit, true)
+        }
+    };
+
+    let (color, alpha) = match (outs.color, outs.alpha) {
+        (Some(c), Some(a)) => (c.id, a.id),
+        (opt_c, opt_a) => {
+            let a = cg.func.push_input(InputId::AColor, Ty::Vec4)?;
+            let b = cg.func.push_input(InputId::BColor, Ty::Vec4)?;
+            let blended = cg.func.push_isa_unchecked(mix, &[a, b, t], 0, Ty::Vec4)?;
+            (
+                opt_c.map_or(blended, |v| v.id),
+                opt_a.map_or(blended, |v| v.id),
+            )
+        }
+    };
+
+    Ok(PointOutputs {
+        pos,
+        size,
+        normal,
+        normal_preserve_w,
+        color,
+        alpha,
+    })
 }
 
 /// Compiles a `point` block into a [`PointProgram`] whose literals live in the constant pool.
@@ -238,16 +199,28 @@ pub(super) fn compile_point(
             }
         }
     }
-    epilogue(&mut cg, &mut outs)?;
-    fill_defaults(&mut cg, block)?;
-    check_len(&cg.code)?;
-    let (code, pool) = isa::split_constants(&cg.code)?;
-    isa::validate_program(&code)?;
+
+    let mut point_outs = fill_defaults(&mut cg, &outs)?;
+    let mut roots = [
+        point_outs.pos,
+        point_outs.size,
+        point_outs.normal,
+        point_outs.color,
+        point_outs.alpha,
+    ];
+    ssa::opt::optimize(&mut cg.func, &mut roots)?;
+    point_outs.pos = roots[0];
+    point_outs.size = roots[1];
+    point_outs.normal = roots[2];
+    point_outs.color = roots[3];
+    point_outs.alpha = roots[4];
+
+    let (code, pool, shape_hash) = ssa::regalloc::emit_point(&cg.func, &point_outs)?;
     let default_bound = if assigned_pos { DEFAULT_POS_BOUND } else { 0.0 };
     Ok(PointProgram {
-        shape_hash: isa::shape_hash(&cg.code),
         code,
         pool,
+        shape_hash,
         uses_b: cg.uses_b,
         reads_time: cg.reads_time,
         bound: block.bound.unwrap_or(default_bound),

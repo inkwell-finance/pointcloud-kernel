@@ -9,22 +9,40 @@ use pck_core::abi::{
     GpuGlobals, GpuObject, GLOBAL_FP_OPAQUE_ZERO, GLOBAL_HASHED_SAMPLER, GLOBAL_ORDINAL_ITEMS,
     GLOBAL_PLAIN_TOLERANCE, GLOBAL_ROUNDED_BUDGET,
 };
-use pck_gpu::passes::raster::{CaptureRecord, Program};
+use pck_gpu::passes::raster::{CaptureRecord, Program, RasterVariant};
 use pck_gpu::probe::Probe;
 use pck_gpu::records::{GpuPointEval, GpuProbeQuery};
 use pck_gpu::{Blend, FrameParams, GroupDesc, RasterMode, ShaderComposer};
+
+const FAST_U64_VARIANTS: &[RasterVariant] = &[RasterVariant::FastU64];
+const FAST_U32_VARIANTS: &[RasterVariant] = &[RasterVariant::FastDepth, RasterVariant::FastColor];
+const HQ_VARIANTS: &[RasterVariant] = &[RasterVariant::HqDepth, RasterVariant::HqColor];
+const ADDITIVE_VARIANTS: &[RasterVariant] = &[RasterVariant::Additive];
 
 impl Engine {
     /// Builds the object records of the current state into the table's reused buffers. A morph
     /// at `t <= 0` is the pure source field (the table strips the target without copying the
     /// state).
     fn update_records(&mut self) {
+        let mode = self.raster_mode();
+        let opaque_variants = match (mode, self.kernel.targets().int64()) {
+            (RasterMode::Fast, true) => FAST_U64_VARIANTS,
+            (RasterMode::Fast, false) => FAST_U32_VARIANTS,
+            (RasterMode::Hq, _) => HQ_VARIANTS,
+        };
         let kernel = &self.kernel;
         let inputs = FrameInputs {
             assets: &self.assets,
             camera: &self.camera,
             render: &self.scene.render,
-            jit_ready: &|hash| kernel.has_program(hash),
+            jit_ready: &|hash, additive| {
+                let needed = if additive {
+                    ADDITIVE_VARIANTS
+                } else {
+                    opaque_variants
+                };
+                kernel.has_program_for(hash, needed)
+            },
             asset_epoch: self.asset_epoch,
             canonical: true,
         };
@@ -115,7 +133,7 @@ impl Engine {
             }));
     }
 
-    fn raster_mode(&self) -> RasterMode {
+    pub(super) fn raster_mode(&self) -> RasterMode {
         match self.scene.render.mode {
             ModeDesc::Fast => RasterMode::Fast,
             ModeDesc::Hq => RasterMode::Hq,
@@ -161,9 +179,10 @@ impl Engine {
         let started = self.lap();
         let reset = self.frame_changed();
         let globals = self.globals(self.accum_frame);
+        let mode = self.raster_mode();
         let params = FrameParams {
             globals,
-            mode: self.raster_mode(),
+            mode,
             groups: &self.group_descs,
             instance_count: self.objects.frame().instance_count,
             progressive: self.scene.render.progressive,
@@ -171,6 +190,9 @@ impl Engine {
         };
         let submission = self.kernel.render(&self.ctx, &self.buffers, &params)?;
         self.last_submission = Some(submission);
+        self.last_render_mode = Some(mode);
+        self.last_render_has_additive = self.group_descs.iter().any(|g| g.blend == Blend::Additive);
+        self.pick_dirty = false;
         self.accum_frame = self.accum_frame.wrapping_add(1);
         Self::charge(started, &mut self.times.submit);
         if self.timing {
@@ -189,6 +211,7 @@ impl Engine {
     /// Like [`Engine::capture`] with an explicit frame counter, which selects the progressive
     /// scramble of the sampled addresses. Accumulation state is untouched.
     pub fn capture_at(&mut self, frame: u32) -> Result<Vec<CaptureRecord>, EngineError> {
+        self.pick_dirty = true;
         self.build_frame()?;
         let globals = self.globals(frame);
         let params = FrameParams {
@@ -205,6 +228,7 @@ impl Engine {
     /// Random access into the current object state: uploads the current objects, then evaluates
     /// every query on the GPU in the given order.
     pub fn probe(&mut self, queries: &[GpuProbeQuery]) -> Result<Vec<GpuPointEval>, EngineError> {
+        self.pick_dirty = true;
         self.build_frame()?;
         let globals = self.globals(0);
         self.buffers.set_globals(&self.ctx, &globals);

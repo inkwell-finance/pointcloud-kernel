@@ -252,7 +252,7 @@ pub(super) struct Descriptors {
     pub pix: TrackedBuffer,
     /// Depth key `~bits(depth)` of every sample.
     pub inv: TrackedBuffer,
-    /// Packed sRGB8 colour (alpha 255) of every sample.
+    /// Packed RGB9E5 linear HDR colour of every sample.
     pub col: TrackedBuffer,
     /// Number of descriptors.
     pub count: u32,

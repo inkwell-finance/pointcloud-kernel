@@ -103,20 +103,13 @@ impl Rect {
 /// `(rect, view depth, linear colour)` of one flat layer.
 pub type Layer = (Rect, f32, [f32; 3]);
 
-pub fn srgb8(c: [f32; 3]) -> [u32; 3] {
-    c.map(|v| {
-        let v = v.clamp(0.0, 1.0);
-        let e = if v <= 31_308.0 / 10_000_000.0 {
-            12.92 * v
-        } else {
-            1.055 * v.powf(1.0 / 2.4) - 0.055
-        };
-        (e * 255.0).round() as u32
-    })
+pub fn pack_hdr(c: [f32; 3]) -> u32 {
+    pck_core::math::pack_rgb9e5(c)
 }
 
-pub fn unpack(p: u32) -> [u32; 3] {
-    [p & 255, (p >> 8) & 255, (p >> 16) & 255]
+pub fn unpack_hdr(p: u32) -> [f32; 3] {
+    let rgba = pck_core::math::unpack_rgb9e5(p, 255);
+    [rgba[0], rgba[1], rgba[2]]
 }
 
 pub fn depth_of(inv: u32) -> f32 {
@@ -385,13 +378,15 @@ impl Rig {
                             inv[i] != 0 && (got - d).abs() <= 1e-4,
                             "{what}: pixel ({x},{y}) depth {got}, expected {d}"
                         );
-                        let (g, e) = (unpack(payload[i]), srgb8(c));
-                        let close = g.iter().zip(&e).all(|(a, b)| a.abs_diff(*b) <= 1);
+                        let (g, e) = (unpack_hdr(payload[i]), unpack_hdr(pack_hdr(c)));
+                        let tol = c[0].max(c[1]).max(c[2]).max(1e-4) / 250.0 + 1e-5;
+                        let close = g.iter().zip(&e).all(|(a, b)| (a - b).abs() <= tol);
                         assert!(
                             close,
-                            "{what}: pixel ({x},{y}) colour {g:?}, expected {e:?}"
+                            "{what}: pixel ({x},{y}) colour {g:?}, expected {e:?} (raw {:#010x} vs {:#010x})",
+                            payload[i],
+                            pack_hdr(c)
                         );
-                        assert_eq!(payload[i] >> 24, 255, "{what}: alpha byte at ({x},{y})");
                         checked += 1;
                     }
                 }

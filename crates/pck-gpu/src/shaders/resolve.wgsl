@@ -29,11 +29,12 @@ fn fast_payload(pix: u32) -> u32 {
 //#endif
 }
 
-fn srgb_decode(c: f32) -> f32 {
-    if (c <= 0.04045) {
-        return c / 12.92;
-    }
-    return pow((c + 0.055) / 1.055, 2.4);
+fn unpack_rgb9e5_rgb(packed: u32) -> vec3<f32> {
+    let scale = bitcast<f32>((103u + (packed >> 27u)) << 23u);
+    let r = f32(packed & 0x1FFu);
+    let g = f32((packed >> 9u) & 0x1FFu);
+    let b = f32((packed >> 18u) & 0x1FFu);
+    return vec3<f32>(r, g, b) * scale;
 }
 
 fn store_pixel(p: vec2<u32>, rgb: vec3<f32>, a: f32, d: f32) {
@@ -49,10 +50,7 @@ fn resolve_fast_pixel(p: vec2<u32>, size: vec2<u32>) -> u32 {
         return 0u;
     }
     let packed = fast_payload(pix);
-    let r = f32(packed & 255u) / 255.0;
-    let g = f32((packed >> 8u) & 255u) / 255.0;
-    let b = f32((packed >> 16u) & 255u) / 255.0;
-    let rgb = vec3<f32>(srgb_decode(r), srgb_decode(g), srgb_decode(b));
+    let rgb = unpack_rgb9e5_rgb(packed);
     let d = bitcast<f32>(~inv);
     store_pixel(p, rgb, 1.0, d);
     return select(0u, 1u, d > 0.0);

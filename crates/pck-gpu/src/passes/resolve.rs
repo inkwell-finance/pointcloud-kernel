@@ -14,7 +14,7 @@ const RESOLVE_WGSL: &str = include_str!("../shaders/resolve.wgsl");
 /// Which raw representation is resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResolveMode {
-    /// One depth-tested sample per pixel (packed sRGB8 payload).
+    /// One depth-tested sample per pixel (packed linear RGB9E5 payload).
     Fast,
     /// Averaged accumulation over the depth tolerance.
     Hq,
@@ -80,7 +80,7 @@ fn pipeline(
             module,
             entry_point: Some(entry),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None,
+            cache: ctx.pipeline_cache(),
         });
     match pollster::block_on(scope.pop()) {
         Some(error) => Err(GpuError::Shader {

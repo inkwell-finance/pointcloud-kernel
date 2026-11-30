@@ -95,7 +95,7 @@ pub(crate) fn build_pipeline(
             module: &module,
             entry_point: Some("main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None,
+            cache: ctx.pipeline_cache(),
         });
     match pollster::block_on(scope.pop()) {
         Some(error) => Err(GpuError::Shader {

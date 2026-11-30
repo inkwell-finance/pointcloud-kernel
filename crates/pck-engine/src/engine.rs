@@ -20,9 +20,10 @@ use std::time::{Duration, Instant};
 
 use pck_core::abi::GpuObject;
 use pck_core::MathProfile;
+use pck_gpu::passes::raster::DEFAULT_MAX_JIT_PIPELINES;
 use pck_gpu::probe::Probe;
 use pck_gpu::scene::SceneBuffers;
-use pck_gpu::{ContextOptions, GpuContext, GroupDesc, Kernel};
+use pck_gpu::{ContextOptions, GpuContext, GroupDesc, Kernel, RasterMode};
 use pck_io::Registry;
 use pck_script::runtime::{Event, ObjectId, Runtime};
 
@@ -102,6 +103,14 @@ pub struct Engine {
     math_profile: MathProfile,
     /// Explicit `EngineOptions::math_profile` override, if any.
     math_profile_override: Option<MathProfile>,
+    /// True when the last rendered visibility buffer may not reflect the current engine state.
+    pick_dirty: bool,
+    /// Raster mode of the last rendered frame (for O(1) visibility-ID picking).
+    last_render_mode: Option<RasterMode>,
+    /// True when the last rendered frame included any additive group.
+    last_render_has_additive: bool,
+    /// Configured LRU capacity of the kernel's JIT pipeline cache.
+    max_jit_pipelines: usize,
 }
 
 impl Engine {
@@ -176,6 +185,10 @@ impl Engine {
             ready_cache: host::ReadyCache::default(),
             math_profile,
             math_profile_override,
+            pick_dirty: true,
+            last_render_mode: None,
+            last_render_has_additive: false,
+            max_jit_pipelines: DEFAULT_MAX_JIT_PIPELINES,
         };
         for desc in descs {
             engine.add_object(desc)?;
@@ -223,6 +236,7 @@ impl Engine {
     /// Replaces the camera; the next render resets accumulation.
     pub fn set_camera(&mut self, camera: Camera) {
         self.camera = camera;
+        self.pick_dirty = true;
     }
 
     /// Object-table slot, which is also the GPU object record index, of the named object.
@@ -250,6 +264,7 @@ impl Engine {
 
     /// The script runtime, mutable.
     pub fn runtime_mut(&mut self) -> &mut Runtime {
+        self.pick_dirty = true;
         &mut self.runtime
     }
 
@@ -260,6 +275,7 @@ impl Engine {
 
     /// The asset store, mutable.
     pub fn assets_mut(&mut self) -> &mut AssetStore {
+        self.pick_dirty = true;
         self.touch_assets();
         &mut self.assets
     }
@@ -271,18 +287,26 @@ impl Engine {
 
     /// The GPU kernel, mutable.
     pub fn kernel_mut(&mut self) -> &mut Kernel {
+        self.pick_dirty = true;
         &mut self.kernel
     }
 
     /// The kernel (mutable) and the device context together, for callers that drive the
     /// kernel's profiler, which needs both.
     pub fn kernel_and_ctx(&mut self) -> (&mut Kernel, &GpuContext) {
+        self.pick_dirty = true;
         (&mut self.kernel, &self.ctx)
     }
 
     /// The object table.
     pub fn objects(&self) -> &ObjectTable {
         &self.objects
+    }
+
+    /// True when the object table's runtime ids ascend in table order (enabling the linear-zip
+    /// fast path during per-frame object updates).
+    pub fn objects_ascending(&self) -> bool {
+        self.objects.ascending()
     }
 
     /// Every external delivery of this run so far (asset arrivals, transports, signals).
@@ -364,6 +388,7 @@ impl Engine {
     /// Never waits for a job. A failed asset or transport delivery, an unknown asset a script
     /// asked for, or a failed `exec = jit` compile is returned after the step is complete.
     pub fn step(&mut self, dt: f32) -> Result<StepReport, EngineError> {
+        self.pick_dirty = true;
         self.step_index += 1;
         self.time += f64::from(dt);
         let budget = (f64::from(self.scene.render.upload_mib_per_frame) * 1_048_576.0) as u64;

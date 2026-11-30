@@ -1,10 +1,28 @@
 // Compute rasterizer: one workgroup = one work item (ARCHITECTURE 7.5 / 7.6).
-// Exactly one of FAST_U64, FAST_U64_SG, FAST_DEPTH, FAST_COLOR (no int64), FAST_COLOR_64, FAST_COLOR_64_SG, HQ_DEPTH, HQ_COLOR, ADDITIVE, CAPTURE is defined.
+// Exactly one of FAST_U64, FAST_U64_SG, FAST_DEPTH, FAST_COLOR (no int64), FAST_COLOR_64,
+// FAST_COLOR_64_SG, HQ_DEPTH, HQ_COLOR, ADDITIVE, CAPTURE, PICK_FAST, PICK_HQ is defined.
 //#include "point"
 //#include "work_raster"
 //#include "group"
 //#if CAPTURE
 @group(2) @binding(0) var<storage, read_write> capture: array<CaptureRecord>;
+//#endif
+//#if PICK
+@group(2) @binding(0) var<storage, read> vis_pick: array<u32>;
+@group(2) @binding(1) var<storage, read_write> pick_tile: array<atomic<u32>>;
+@group(2) @binding(2) var<uniform> pick_rect: vec4<u32>;
+//#endif
+//#if PICK_INT64
+fn pick_vis_inv(pix: u32) -> u32 {
+    return vis_pick[2u * pix + 1u];
+}
+//#endif
+//#if PICK_U32
+fn pick_vis_inv(pix: u32) -> u32 {
+    return vis_pick[pix];
+}
+//#endif
+//#if NO_TARGETS
 //#else
 //#include "targets"
 //#endif
@@ -14,19 +32,28 @@ fn facing_bit(pos: vec3<f32>, normal: vec3<f32>) -> u32 {
     return select(0u, 1u, dot(normal, globals.cam_pos.xyz - pos) >= 0.0);
 }
 
-fn srgb_encode(c: f32) -> f32 {
-    let x = clamp(c, 0.0, 1.0);
-    if (x <= 0.0031308) {
-        return 12.92 * x;
+// Transcendental-free, division-free, NaN-safe IEEE/Khronos RGB9E5 linear HDR packer.
+// Matches `pck_core::math::pack_rgb9e5` bit-for-bit across [0.0, 65408.0].
+fn pack_rgb9e5(c: vec3<f32>) -> u32 {
+    let rgb = select(vec3<f32>(0.0), min(c, vec3<f32>(65408.0)), c > vec3<f32>(0.0));
+    let max_c = max(max(rgb.x, rgb.y), rgb.z);
+    if (!(max_c > 0.0)) {
+        return 0u;
     }
-    return 1.055 * pow(x, 1.0 / 2.4) - 0.055;
-}
-
-fn pack_srgb8(c: vec3<f32>) -> u32 {
-    let r = u32(round(srgb_encode(c.x) * 255.0));
-    let g = u32(round(srgb_encode(c.y) * 255.0));
-    let b = u32(round(srgb_encode(c.z) * 255.0));
-    return r | (g << 8u) | (b << 16u) | (255u << 24u);
+    let be = bitcast<u32>(max_c) >> 23u;
+    var exp = min(select(0u, be - 111u, be > 111u), 31u);
+    var inv_scale = bitcast<f32>((151u - exp) << 23u);
+    if (max_c * inv_scale >= 511.5 && exp < 31u) {
+        exp = exp + 1u;
+        inv_scale = bitcast<f32>((151u - exp) << 23u);
+    }
+    let scaled = rgb * inv_scale;
+    let fl = floor(scaled);
+    let q = min(
+        vec3<u32>(fl) + select(vec3<u32>(0u), vec3<u32>(1u), (scaled - fl) >= vec3<f32>(0.5)),
+        vec3<u32>(511u),
+    );
+    return q.x | (q.y << 9u) | (q.z << 18u) | (exp << 27u);
 }
 
 fn shade_lit(color: vec3<f32>, normal: vec3<f32>, flags: u32) -> vec3<f32> {
@@ -94,6 +121,27 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
 //#endif
 //#if STRICT_MATH
     pck_fp_zero = globals.counts.w & GLOBAL_FP_OPAQUE_ZERO;
+//#endif
+//#if RASTER_WG_HOIST
+    if (lid == 0u) {
+        let hg = group_params.group;
+        let hcnt = atomicLoad(&counters[COUNTER_GROUP_COUNT + hg]);
+        let hidx = wid.y * GROUP_ROW + wid.x;
+        if (hidx < hcnt) {
+            let hit = work_items[atomicLoad(&counters[COUNTER_GROUP_BASE + hg]) + hidx];
+            if (hit.m != 0u) {
+                let hobj = hit.object & 0x7FFFFFFFu;
+                if (objects[hobj].ids.w != 0u) {
+                    var hpb = 0u;
+                    if (objects[hobj].ext.x != NONE) {
+                        hpb = objects[hobj].ext.x;
+                    }
+                    wg_obj_hoist = point_program_obj(hobj, hpb);
+                }
+            }
+        }
+    }
+    workgroupBarrier();
 //#endif
     let group = group_params.group;
     let count = atomicLoad(&counters[COUNTER_GROUP_COUNT + group]);
@@ -240,7 +288,7 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
             continue;
         }
         let lit = shade_lit(p.color.rgb, p.normal, flags);
-        atomicMax(&vis[pix], (u64(inv) << 32u) | u64(pack_srgb8(lit)));
+        atomicMax(&vis[pix], (u64(inv) << 32u) | u64(pack_rgb9e5(lit)));
 //#endif
 //#if FAST_U64_SG
         if (inv < vis_load_inv(pix)) {
@@ -259,7 +307,7 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
             let win_inv = mine && (inv == best_inv);
             var col = 0u;
             if (win_inv) {
-                col = pack_srgb8(shade_lit(p.color.rgb, p.normal, flags));
+                col = pack_rgb9e5(shade_lit(p.color.rgb, p.normal, flags));
             }
             let best_col = subgroupMax(col);
             let wfirst = first_ballot_lane(subgroupBallot(win_inv && (col == best_col)));
@@ -275,7 +323,7 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
         }
         if (pending) {
             let lit = shade_lit(p.color.rgb, p.normal, flags);
-            atomicMax(&vis[pix], (u64(inv) << 32u) | u64(pack_srgb8(lit)));
+            atomicMax(&vis[pix], (u64(inv) << 32u) | u64(pack_rgb9e5(lit)));
         }
 //#endif
 //#if FAST_DEPTH
@@ -289,21 +337,21 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
             continue;
         }
         let lit = shade_lit(p.color.rgb, p.normal, flags);
-        acc_color_coalesce(pix, pack_srgb8(lit), sg_id);
+        acc_color_coalesce(pix, pack_rgb9e5(lit), 0xFFFFFFFFu - object, sg_id);
 //#endif
 //#if FAST_COLOR_64
         if (inv != vis_load_inv(pix)) {
             continue;
         }
         let lit = shade_lit(p.color.rgb, p.normal, flags);
-        atomicMax(&vis[pix], (u64(inv) << 32u) | u64(pack_srgb8(lit)));
+        atomicMax(&vis[pix], (u64(inv) << 32u) | u64(pack_rgb9e5(lit)));
 //#endif
 //#if FAST_COLOR_64_SG
         if (inv != vis_load_inv(pix)) {
             continue;
         }
         let lit = shade_lit(p.color.rgb, p.normal, flags);
-        let col = pack_srgb8(lit);
+        let col = pack_rgb9e5(lit);
         var pending = true;
         var mask = subgroupBallot(true);
         for (var iter = 0u; iter < 8u; iter = iter + 1u) {
@@ -331,16 +379,18 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
 //#endif
 //#if HQ_DEPTH
         let cur_inv = vis_load_inv(pix);
-        if ((inv | 1u) <= cur_inv) {
+        if ((inv | 1u) < cur_inv) {
             continue;
         }
         // Key = 31 bits of inverted depth, then the facing bit; the nearest sample's facing wins
-        // (an equal 31-bit depth resolves to front because 1 > 0).
+        // (an equal 31-bit depth resolves to front because 1 > 0). Under INT64 the low 32 bits
+        // hold `0xFFFFFFFFu - object` so depth ties break in favour of the lowest object index.
         let hq_key = (inv & 0xFFFFFFFEu) | facing_bit(p.pos, p.normal);
-        if (hq_key <= cur_inv) {
+        let obj_key = 0xFFFFFFFFu - object;
+        if (!vis_hq_can_beat(pix, hq_key, obj_key)) {
             continue;
         }
-        vis_depth_coalesce(pix, hq_key, sg_id);
+        vis_depth_obj_coalesce(pix, hq_key, obj_key, sg_id);
 //#endif
 //#if HQ_COLOR
         let key = vis_load_inv(pix);
@@ -398,6 +448,27 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
         let slot = atomicAdd(&counters[STAT_VALID], 1u);
         if (slot < globals.budget.z) {
             capture[slot] = CaptureRecord(object, p.leaf, p.j, pix, bitcast<u32>(d));
+        }
+//#endif
+//#if PICK_FAST
+        if (px < pick_rect.x || px > pick_rect.z || py < pick_rect.y || py > pick_rect.w) {
+            continue;
+        }
+        if (inv == pick_vis_inv(pix)) {
+            let dx = px - pick_rect.x;
+            let dy = py - pick_rect.y;
+            atomicMax(&pick_tile[dy * 7u + dx], 0xFFFFFFFFu - object);
+        }
+//#endif
+//#if PICK_HQ
+        if (px < pick_rect.x || px > pick_rect.z || py < pick_rect.y || py > pick_rect.w) {
+            continue;
+        }
+        let hq_key = (inv & 0xFFFFFFFEu) | facing_bit(p.pos, p.normal);
+        if (hq_key == pick_vis_inv(pix)) {
+            let dx = px - pick_rect.x;
+            let dy = py - pick_rect.y;
+            atomicMax(&pick_tile[dy * 7u + dx], 0xFFFFFFFFu - object);
         }
 //#endif
     }

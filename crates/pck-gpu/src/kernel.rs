@@ -3,6 +3,7 @@
 
 pub mod cost;
 mod frame;
+mod pick;
 mod programs;
 
 use pck_core::abi::GpuGlobals;
@@ -171,6 +172,7 @@ pub struct Kernel {
     post: PostChain,
     profiler: Profiler,
     programs: programs::Programs,
+    pick: Option<pick::PickState>,
     frame: u64,
     last_counts: FrameCommandCounts,
     /// Whether the coverage pass was last given the HQ sample counts (`None`: unknown).
@@ -216,6 +218,7 @@ impl Kernel {
             post,
             profiler: Profiler::new(ctx, 32, 8),
             programs: programs::Programs::default(),
+            pick: None,
             frame: 0,
             last_counts: FrameCommandCounts::ZERO,
             coverage_hq: None,
@@ -239,15 +242,23 @@ impl Kernel {
         if self.cfg.math_profile == profile {
             return Ok(());
         }
+        let _epoch = self.programs.pool.cancel_all();
         let mut next_composer = self.composer.clone();
         next_composer.set_math_profile(profile);
         let mut next_raster =
             RasterPass::new(ctx, &next_composer, scene, &self.work, &self.targets, 0)?;
-        for (hash, body) in self.programs.installed() {
-            next_raster.add_program(*hash, body)?;
+        next_raster.set_max_jit_pipelines(self.raster.max_jit_pipelines());
+        for (hash, variants) in self.raster.installed_jit_variants() {
+            if let Some(body) = self.programs.sources.get(&hash) {
+                let prepared = next_raster
+                    .compiler()
+                    .compile_variants(hash, body, &variants)?;
+                next_raster.install(prepared);
+            }
         }
         self.composer = next_composer;
         self.raster = next_raster;
+        self.pick = None;
         self.cfg.math_profile = profile;
         self.requeue_pending_programs();
         Ok(())

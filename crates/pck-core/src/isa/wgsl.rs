@@ -7,12 +7,21 @@ use crate::error::CoreError;
 
 const FAST_SPLIT_MARKER: &str = "// --- PCK_FAST_HELPERS ---";
 
-/// Marker prefix emitted by [`wgsl_jit_scalar`] so shader builders select scalarized locals.
-pub const WGSL_JIT_SCALAR_MARKER: &str = "// scalar-jit\n";
-
 /// Standalone `FastGpu` WGSL helpers used by the op expressions (and direct `naga` tests).
 /// Must be concatenated after `hash::WGSL` (calls `pcg3d` and `unit_f32`).
 pub const WGSL_HELPERS: &str = r#"
+fn pck_safe1(v: f32) -> f32 {
+    return select(v, 1e-20, abs(v) < 1e-20);
+}
+
+fn pck_safe2(v: vec2<f32>) -> vec2<f32> {
+    return select(v, vec2<f32>(1e-20), abs(v) < vec2<f32>(1e-20));
+}
+
+fn pck_safe3(v: vec3<f32>) -> vec3<f32> {
+    return select(v, vec3<f32>(1e-20), abs(v) < vec3<f32>(1e-20));
+}
+
 fn pck_safe(v: vec4<f32>) -> vec4<f32> {
     return select(v, vec4<f32>(1e-20), abs(v) < vec4<f32>(1e-20));
 }
@@ -135,8 +144,33 @@ fn pck_mod1(a: f32, b: f32) -> f32 {
     return r;
 }
 
+fn pck_mod2(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(pck_mod1(a.x, b.x), pck_mod1(a.y, b.y));
+}
+
+fn pck_mod3(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(pck_mod1(a.x, b.x), pck_mod1(a.y, b.y), pck_mod1(a.z, b.z));
+}
+
 fn pck_mod(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(pck_mod1(a.x, b.x), pck_mod1(a.y, b.y), pck_mod1(a.z, b.z), pck_mod1(a.w, b.w));
+}
+
+fn pck_atan2_1(y: f32, x: f32) -> f32 {
+    let safe_x = select(x, 1.0, (y == 0.0) && (x == 0.0));
+    return atan2(y, safe_x);
+}
+
+fn pck_atan2_2(y: vec2<f32>, x: vec2<f32>) -> vec2<f32> {
+    let z = vec2<f32>(0.0);
+    let safe_x = select(x, vec2<f32>(1.0), (y == z) & (x == z));
+    return atan2(y, safe_x);
+}
+
+fn pck_atan2_3(y: vec3<f32>, x: vec3<f32>) -> vec3<f32> {
+    let z = vec3<f32>(0.0);
+    let safe_x = select(x, vec3<f32>(1.0), (y == z) & (x == z));
+    return atan2(y, safe_x);
 }
 
 fn pck_atan2(y: vec4<f32>, x: vec4<f32>) -> vec4<f32> {
@@ -145,12 +179,72 @@ fn pck_atan2(y: vec4<f32>, x: vec4<f32>) -> vec4<f32> {
     return atan2(y, safe_x);
 }
 
+fn pck_smoothstep1(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = min(max((x - e0) / pck_safe1(e1 - e0), 0.0), 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+fn pck_smoothstep2(e0: vec2<f32>, e1: vec2<f32>, x: vec2<f32>) -> vec2<f32> {
+    let t = min(max((x - e0) / pck_safe2(e1 - e0), vec2<f32>(0.0)), vec2<f32>(1.0));
+    return t * t * (vec2<f32>(3.0) - 2.0 * t);
+}
+
+fn pck_smoothstep3(e0: vec3<f32>, e1: vec3<f32>, x: vec3<f32>) -> vec3<f32> {
+    let t = min(max((x - e0) / pck_safe3(e1 - e0), vec3<f32>(0.0)), vec3<f32>(1.0));
+    return t * t * (vec3<f32>(3.0) - 2.0 * t);
+}
+
+fn pck_smoothstep4(e0: vec4<f32>, e1: vec4<f32>, x: vec4<f32>) -> vec4<f32> {
+    let t = min(max((x - e0) / pck_safe(e1 - e0), vec4<f32>(0.0)), vec4<f32>(1.0));
+    return t * t * (vec4<f32>(3.0) - 2.0 * t);
+}
+
+fn pck_tanh1(v: f32) -> f32 {
+    return tanh(clamp(v, -20.0, 20.0));
+}
+
+fn pck_tanh2(v: vec2<f32>) -> vec2<f32> {
+    return tanh(clamp(v, vec2<f32>(-20.0), vec2<f32>(20.0)));
+}
+
+fn pck_tanh3(v: vec3<f32>) -> vec3<f32> {
+    return tanh(clamp(v, vec3<f32>(-20.0), vec3<f32>(20.0)));
+}
+
+fn pck_tanh4(v: vec4<f32>) -> vec4<f32> {
+    return tanh(clamp(v, vec4<f32>(-20.0), vec4<f32>(20.0)));
+}
+
 fn pck_hash4(v: vec3<f32>) -> vec4<f32> {
     let h = pcg3d(bitcast<vec3<u32>>(v));
     let g = pcg3d(h);
     return vec4<f32>(unit_f32(h.x), unit_f32(h.y), unit_f32(h.z), unit_f32(g.x));
 }
 // --- PCK_FAST_HELPERS ---
+fn pck_sin(v: f32) -> f32 {
+    return sin(v);
+}
+
+fn pck_cos(v: f32) -> f32 {
+    return cos(v);
+}
+
+fn pck_sin2(v: vec2<f32>) -> vec2<f32> {
+    return sin(v);
+}
+
+fn pck_cos2(v: vec2<f32>) -> vec2<f32> {
+    return cos(v);
+}
+
+fn pck_sin3(v: vec3<f32>) -> vec3<f32> {
+    return sin(v);
+}
+
+fn pck_cos3(v: vec3<f32>) -> vec3<f32> {
+    return cos(v);
+}
+
 fn pck_sin4(v: vec4<f32>) -> vec4<f32> {
     return sin(v);
 }
@@ -368,78 +462,5 @@ pub fn wgsl_jit(words: &[u32]) -> Result<String, CoreError> {
         ));
         s.push_str("    }\n");
     }
-    Ok(s)
-}
-
-/// Generates a scalarized straight-line body for `words` with zero `array<vec4<f32>, 32>`
-/// register-file spill and selective `params` loads, for `point_program_eval(...) -> JitOut`.
-pub fn wgsl_jit_scalar(words: &[u32]) -> Result<String, CoreError> {
-    validate_program(words)?;
-    let mut instrs = Vec::new();
-    let mut pc = 0;
-    while pc < words.len() {
-        let (ins, next) = decode(words, pc)?;
-        pc = next;
-        if is_halt(ins.op) {
-            break;
-        }
-        instrs.push(ins);
-    }
-    let mut referenced = [false; 32];
-    let mut read_before_write = [false; 32];
-    let mut written = [false; 32];
-    for ins in &instrs {
-        for &r in ins.regs.iter().take(usize::from(ins.op.operands)) {
-            let idx = usize::from(r);
-            referenced[idx] = true;
-            if !written[idx] {
-                read_before_write[idx] = true;
-            }
-        }
-        let dst = usize::from(ins.dst);
-        referenced[dst] = true;
-        written[dst] = true;
-    }
-
-    let mut s = String::from(WGSL_JIT_SCALAR_MARKER);
-    s.push_str("    var r0 = vec4<f32>(a.pos, point_size);\n");
-    s.push_str("    var r1 = vec4<f32>(a.normal, 0.0);\n");
-    s.push_str("    var r2 = a.color;\n");
-    for k in 3..32 {
-        if !referenced[k] {
-            continue;
-        }
-        if read_before_write[k] {
-            match k {
-                3 => s.push_str("    var r3 = vec4<f32>(b.pos, 1.0);\n"),
-                4 => s.push_str("    var r4 = vec4<f32>(b.normal, 0.0);\n"),
-                5 => s.push_str("    var r5 = b.color;\n"),
-                6 => s.push_str("    var r6 = seed;\n"),
-                7 => s.push_str("    var r7 = vec4<f32>(anim_xy, ident_u, u);\n"),
-                8..=15 => s.push_str(&format!(
-                    "    var r{k} = objects[object_index].params[{}u];\n",
-                    k - 8
-                )),
-                _ => s.push_str(&format!("    var r{k} = vec4<f32>(0.0);\n")),
-            }
-        } else {
-            s.push_str(&format!("    var r{k}: vec4<f32>;\n"));
-        }
-    }
-    for ins in &instrs {
-        let reg = |k: usize| format!("r{}", ins.regs[k]);
-        let u: Vec<String> = ins.imm.iter().map(|w| format!("0x{w:08x}u")).collect();
-        s.push_str("    {\n");
-        s.push_str(&block(
-            ins.op,
-            &format!("r{}", ins.dst),
-            [&reg(0), &reg(1), &reg(2), &reg(3)],
-            &u,
-            "        ",
-            false,
-        ));
-        s.push_str("    }\n");
-    }
-    s.push_str("    return JitOut(r0, r1, r2);\n");
     Ok(s)
 }

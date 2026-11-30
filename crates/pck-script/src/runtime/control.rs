@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::ir::{Expr, Target};
+use crate::ir::{CompiledScript, Expr, Target};
 
 use super::bind::clamp_t;
 use super::state::Event;
@@ -196,5 +196,16 @@ impl Runtime {
             self.pending.append(&mut o.signals_out);
             *slot = o;
         }
+    }
+
+    /// True when object `id` exists and its current script has identical `params` and `timeline`
+    /// to `script` (differing at most in its `point` block), enabling non-destructive hot-reload
+    /// of point-only edits without resetting timeline state.
+    pub fn timeline_params_eq(&self, id: ObjectId, script: &CompiledScript) -> bool {
+        let Some(i) = self.index(id) else {
+            return false;
+        };
+        let cur = &self.objects[i].program.script;
+        cur.params == script.params && cur.timeline == script.timeline
     }
 }

@@ -153,12 +153,10 @@ fn portable_fast_equals_fast_u64() {
         portable.targets.read_payload(portable.ctx).unwrap(),
     );
     for (i, (a, b)) in pay_a.iter().zip(&pay_b).enumerate() {
-        let (ca, cb) = (unpack(*a), unpack(*b));
-        let close = ca.iter().zip(&cb).all(|(p, q)| p.abs_diff(*q) <= 1);
-        assert!(
-            close && (a >> 24) == (b >> 24),
-            "pixel {i}: {ca:?} vs {cb:?}"
-        );
+        let (ca, cb) = (unpack_hdr(*a), unpack_hdr(*b));
+        let tol = ca[0].max(ca[1]).max(ca[2]).max(1e-4) / 250.0 + 1e-5;
+        let close = ca.iter().zip(&cb).all(|(p, q)| (p - q).abs() <= tol);
+        assert!(close, "pixel {i}: {ca:?} vs {cb:?}");
     }
     let err = portable
         .raster
@@ -454,14 +452,11 @@ fn orthographic_projection_resolves_distinct_view_depths() {
     let overlap = (128 * W + 128) as usize;
     assert_ne!(inv[overlap], 0);
     assert!((depth_of(inv[overlap]) - 2.0).abs() < 1e-4);
-    assert_eq!(unpack(pay[overlap]), srgb8([COL_B[0], COL_B[1], COL_B[2]]));
+    assert_eq!(pay[overlap], pack_hdr([COL_B[0], COL_B[1], COL_B[2]]));
     // Non-overlapping corner of plane A (0.8, 0.8, 0.0) has distinct depth 3.0.
     let back_only = (102 * W + 179) as usize;
     assert!((depth_of(inv[back_only]) - 3.0).abs() < 1e-4);
-    assert_eq!(
-        unpack(pay[back_only]),
-        srgb8([COL_A[0], COL_A[1], COL_A[2]])
-    );
+    assert_eq!(pay[back_only], pack_hdr([COL_A[0], COL_A[1], COL_A[2]]));
 }
 
 #[test]

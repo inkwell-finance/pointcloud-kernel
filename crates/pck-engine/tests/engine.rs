@@ -289,7 +289,7 @@ fn unknown_names_and_versions_are_typed_errors() {
     ));
 }
 
-fn scripted_frame(exec: ExecDesc) -> (Vec<u8>, u32) {
+fn scripted_frame(exec: ExecDesc) -> (Vec<u8>, u32, Vec<pck_gpu::passes::raster::CaptureRecord>) {
     let render = RenderDesc {
         exec,
         ..render_desc(ModeDesc::Hq)
@@ -302,17 +302,43 @@ fn scripted_frame(exec: ExecDesc) -> (Vec<u8>, u32) {
     engine.set_morph("o", Some("b"), 0.5).unwrap();
     assert!(engine.settle(2_000_000).unwrap());
     engine.render().unwrap();
-    let pixels = engine.read_pixels().unwrap();
-    (pixels, engine.stats().unwrap().jit_groups)
+    let px = engine.read_pixels().unwrap();
+    let jg = engine.stats().unwrap().jit_groups;
+    (px, jg, engine.capture_at(0).unwrap())
 }
 
 #[test]
 fn vm_and_jit_render_identical_images() {
-    let (vm, vm_groups) = scripted_frame(ExecDesc::Vm);
-    let (jit, jit_groups) = scripted_frame(ExecDesc::Jit);
+    let (vm, vm_groups, vm_cap) = scripted_frame(ExecDesc::Vm);
+    let (jit, jit_groups, jit_cap) = scripted_frame(ExecDesc::Jit);
     assert_eq!((vm_groups, jit_groups), (0, 1));
     assert!(vm.iter().any(|b| *b != 0), "the scripted frame is empty");
-    assert!(vm == jit, "VM and JIT images differ");
+    // Straight-line staged JIT may contract multiply-add chains into FMA where the VM switch loop
+    // cannot, allowing rare (<= 1e-5) 1-ULP pixel-boundary flips (C4 oracle) and >= 60 dB PSNR.
+    assert_eq!(vm_cap.len(), jit_cap.len());
+    let key = |r: &pck_gpu::passes::raster::CaptureRecord| (r.object, r.leaf, r.j);
+    let vm_map: std::collections::HashMap<_, _> = vm_cap
+        .iter()
+        .map(|r| (key(r), (r.pix, r.depth_bits)))
+        .collect();
+    let mut moved = 0usize;
+    for r in &jit_cap {
+        let &(vpix, vdb) = vm_map.get(&key(r)).expect("sample in VM");
+        let vd = f64::from(f32::from_bits(vdb));
+        let jd = f64::from(f32::from_bits(r.depth_bits));
+        assert!((jd - vd).abs() <= 1e-5 * vd.max(1e-12));
+        moved += usize::from(r.pix != vpix);
+    }
+    assert!(moved as f64 / jit_cap.len().max(1) as f64 <= 1e-5);
+    let (mut diff_px, mut sq_err) = (0usize, 0.0f64);
+    for (a, b) in vm.chunks_exact(4).zip(jit.chunks_exact(4)) {
+        diff_px += usize::from(a != b);
+        for c in 0..3 {
+            sq_err += (f64::from(a[c]) - f64::from(b[c])).powi(2);
+        }
+    }
+    let mse = sq_err / (vm.len() / 4 * 3) as f64;
+    assert!(diff_px <= 16 && (mse == 0.0 || 10.0 * (255.0 * 255.0 / mse).log10() >= 60.0));
 }
 
 /// Bounding box `(x0, y0, x1, y1)` and centroid x of the covered pixels in columns `cols`.

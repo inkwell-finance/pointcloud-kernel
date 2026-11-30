@@ -1,11 +1,11 @@
-//! Iterative AST code generator with an explicit frame stack.
+//! Iterative AST-to-SSA expression lowering with an explicit frame stack.
 
 use std::collections::HashMap;
 
 use pck_core::isa::OpInfo;
 
 use super::calls::{lookup_op, parse_ctor};
-use super::{Cg, Own, Val, MAX_DEPTH, MAX_GEN_WORK, MAX_INLINE_DEPTH};
+use super::{Cg, Val, MAX_DEPTH, MAX_GEN_WORK, MAX_INLINE_DEPTH};
 use crate::compile::util::{pos_of, swizzle_indices, type_err};
 use crate::error::ScriptError;
 use crate::ir::Ty;
@@ -33,9 +33,7 @@ enum GenFrame<'a> {
         next: usize,
         vals: Vec<Val>,
     },
-    FnBody {
-        vals: Vec<Val>,
-    },
+    FnBody,
     ConstructArgs {
         node: &'a Ast,
         ty: Ty,
@@ -58,7 +56,7 @@ enum Step<'a> {
 }
 
 impl<'a> Cg<'a> {
-    /// Generates code for `ast` iteratively and returns where its value lives.
+    /// Lowers `ast` to SSA iteratively and returns its typed value.
     pub(in crate::compile) fn gen(&mut self, ast: &Ast) -> Result<Val, ScriptError> {
         let saved_depth = self.gen_depth;
         let saved_scopes = self.scopes.len();
@@ -133,15 +131,9 @@ impl<'a> Cg<'a> {
                 Step::Complete(val) => match stack.pop() {
                     None => return Ok(val),
                     Some(GenFrame::Neg) => {
-                        self.release(val);
-                        let dst = self.alloc()?;
-                        self.emit("neg", dst, &[val.reg], &[])?;
+                        let res = self.emit_by_name("neg", &[val.id], 0, val.ty)?;
                         self.gen_depth -= 1;
-                        step = Step::Complete(Val {
-                            reg: dst,
-                            ty: val.ty,
-                            own: Own::Temp,
-                        });
+                        step = Step::Complete(res);
                     }
                     Some(GenFrame::BinaryLhs { op, rhs, at }) => {
                         stack.push(GenFrame::BinaryRhs { op, l: val, at });
@@ -178,26 +170,17 @@ impl<'a> Cg<'a> {
                                 .params
                                 .iter()
                                 .zip(&vals)
-                                .map(|(n, v)| {
-                                    (
-                                        n.clone(),
-                                        Val {
-                                            own: Own::Borrowed,
-                                            ..*v
-                                        },
-                                    )
-                                })
+                                .map(|(n, &v)| (n.clone(), v))
                                 .collect();
                             self.scopes.push(scope);
-                            stack.push(GenFrame::FnBody { vals });
+                            stack.push(GenFrame::FnBody);
                             step = Step::Enter(&def.body);
                         }
                     }
-                    Some(GenFrame::FnBody { vals }) => {
+                    Some(GenFrame::FnBody) => {
                         self.scopes.pop();
-                        let res = self.finish_call_fn(val, vals);
                         self.gen_depth -= 1;
-                        step = Step::Complete(res);
+                        step = Step::Complete(val);
                     }
                     Some(GenFrame::ConstructArgs {
                         node,
@@ -288,7 +271,7 @@ impl<'a> Cg<'a> {
                 Ok(Step::Enter(first))
             } else {
                 self.scopes.push(HashMap::new());
-                stack.push(GenFrame::FnBody { vals: Vec::new() });
+                stack.push(GenFrame::FnBody);
                 Ok(Step::Enter(&def.body))
             };
         }

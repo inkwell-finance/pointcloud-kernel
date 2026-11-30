@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 const DEPTH_BITS: u32 = 0xFFFF_FFFE;
 
 use pck_core::abi::{GpuGlobals, STAT_VISIBLE};
-use pck_core::math::srgb_to_linear;
+use pck_core::math::{pack_rgb9e5, unpack_rgb9e5};
 use pck_gpu::context::{ContextOptions, GpuContext, TrackedBuffer};
 use pck_gpu::passes::resolve::{ResolveMode, ResolvePass};
 use pck_gpu::shader::ShaderComposer;
@@ -127,7 +127,8 @@ fn half_float_decode_matches_bit_patterns() {
 fn fast_case(ctx: &GpuContext) {
     let (targets, pass, _g) = setup(ctx);
     let a = 5 * W as usize + 7;
-    let payload = 188 | (64 << 8) | (10 << 16) | (255 << 24);
+    let payload = pack_rgb9e5([0.5, 0.25, 2.5]);
+    let expected = unpack_rgb9e5(payload, 255);
     set_inv(ctx, &targets, a, inv_of(2.5));
     set_payload(ctx, &targets, a, payload);
     run(ctx, |e| pass.encode(e, &targets, ResolveMode::Fast));
@@ -135,15 +136,17 @@ fn fast_case(ctx: &GpuContext) {
     let depth = targets.read_depth(ctx).unwrap();
     assert_eq!(depth.len(), (W * H) as usize);
     assert_eq!(depth[a], 2.5);
-    for (got, code) in color[a].iter().zip([188u32, 64, 10]) {
-        let want = srgb_to_linear(code as f32 / 255.0);
+    for (got, want) in color[a].iter().take(3).zip(&expected[..3]) {
         // The GPU may truncate to half precision: allow one half-float ulp.
         assert!(
-            (got - want).abs() <= f16_ulp(want) + 1e-6,
+            (got - want).abs() <= f16_ulp(*want) + 1e-6,
             "{got} vs {want}"
         );
     }
-    assert!((color[a][0] - 0.5029).abs() < 1e-3);
+    assert!(
+        color[a][2] > 2.4,
+        "HDR radiance > 1.0 must survive fast resolve"
+    );
     assert_eq!(color[a][3], 1.0);
     for (i, (c, d)) in color.iter().zip(&depth).enumerate() {
         if i != a {
@@ -263,7 +266,7 @@ fn visible_count_adds_per_encode() {
         for i in 0..137usize {
             let pix = i * 21;
             set_inv(c, &targets, pix, inv_of(1.0 + i as f32));
-            set_payload(c, &targets, pix, 0xFF00_00FF);
+            set_payload(c, &targets, pix, pack_rgb9e5([1.0, 0.0, 0.0]));
         }
         run(c, |e| pass.encode(e, &targets, ResolveMode::Fast));
         run(c, |e| pass.encode_visible_count(e, &targets, &counters));
@@ -340,18 +343,16 @@ fn resize_follows_ledger_and_rebinds() {
     }
     pass.rebind(&c, &targets, &globals).unwrap();
     let pix = 3 * 32 + 9;
+    let white = pack_rgb9e5([1.0, 1.0, 1.0]);
     set_inv(&c, &targets, pix, inv_of(4.0));
-    set_payload(&c, &targets, pix, 255 | (255 << 8) | (255 << 16));
+    set_payload(&c, &targets, pix, white);
     run(&c, |e| pass.encode(e, &targets, ResolveMode::Fast));
     let depth = targets.read_depth(&c).unwrap();
     let color = targets.read_color(&c).unwrap();
     assert_eq!(depth[pix], 4.0);
     assert_eq!(color[pix], [1.0, 1.0, 1.0, 1.0]);
     assert_eq!(depth.iter().filter(|d| **d > 0.0).count(), 1);
-    assert_eq!(
-        targets.read_payload(&c).unwrap()[pix] & 0xFF_FFFF,
-        0xFF_FFFF
-    );
+    assert_eq!(targets.read_payload(&c).unwrap()[pix], white);
 }
 
 #[test]

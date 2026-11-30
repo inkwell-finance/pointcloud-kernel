@@ -72,6 +72,10 @@ fn naga_validates_all_raster_variants_with_and_without_subgroups() {
         (true, false, "ADDITIVE"),
         (false, false, "CAPTURE"),
         (true, false, "CAPTURE"),
+        (false, true, "PICK_FAST"),
+        (true, true, "PICK_FAST"),
+        (false, false, "PICK_HQ"),
+        (true, false, "PICK_HQ"),
     ] {
         let mut composer = ShaderComposer::new();
         WorkBuffers::register_modules(&mut composer);
@@ -82,6 +86,13 @@ fn naga_validates_all_raster_variants_with_and_without_subgroups() {
         }
         if subgroups {
             composer.define("SUBGROUPS");
+        }
+        if define == "CAPTURE" {
+            composer.define("NO_TARGETS");
+        } else if define == "PICK_FAST" || define == "PICK_HQ" {
+            composer.define("PICK");
+            composer.define("NO_TARGETS");
+            composer.define(if int64 { "PICK_INT64" } else { "PICK_U32" });
         }
         composer.define(define);
         let src = composer.compose("raster").unwrap();
@@ -202,7 +213,7 @@ fn early_z_prevents_occluded_overwrites_and_preserves_ties() {
         let objs = vec![
             rig.object(pb, OBJ_UNLIT, [-0.6, -0.6, 1.0]), // front (d=2)
             rig.object(pa, OBJ_UNLIT, [0.0, 0.0, 0.0]),   // back (d=3)
-            rig.object(pb, OBJ_UNLIT, [0.0, 0.0, 0.0]), // tie with back: COL_A (0xFFE7BC7C) > COL_B (0xFF5995F3)
+            rig.object(pb, OBJ_UNLIT, [0.0, 0.0, 0.0]), // tie with back: RGB9E5(COL_A) > RGB9E5(COL_B)
         ];
         let layers = vec![
             (

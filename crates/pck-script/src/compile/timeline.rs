@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use pck_core::isa;
 
 use super::cg::{Cg, Mode, MAX_DEPTH};
-use super::util::{check_len, type_err};
+use super::ssa;
+use super::util::type_err;
 use crate::error::ScriptError;
 use crate::ir::{Expr, ParamDecl, Stmt, Target, Ty};
 use crate::parser::{Ast, FnDef, TStmt, TStmtKind};
@@ -18,15 +19,10 @@ pub(super) fn host_expr(
 ) -> Result<(Expr, Ty), ScriptError> {
     let mut cg = Cg::new(fns, params, Mode::Host);
     let v = cg.gen(ast)?;
-    check_len(&cg.code)?;
-    isa::validate_program(&cg.code)?;
-    Ok((
-        Expr {
-            code: cg.code,
-            result: v.reg,
-        },
-        v.ty,
-    ))
+    let mut roots = [v.id];
+    ssa::opt::optimize(&mut cg.func, &mut roots)?;
+    let expr = ssa::regalloc::emit_host(&cg.func, roots[0])?;
+    Ok((expr, v.ty))
 }
 
 struct Ctx<'a> {

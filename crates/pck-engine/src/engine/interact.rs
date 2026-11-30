@@ -159,6 +159,7 @@ impl Engine {
         self.carry.clear();
         self.prev = Default::default();
         self.force_reset = true;
+        self.pick_dirty = true;
         self.accum_frame = 0;
         self.touch_assets();
         self.process_events()?;
@@ -184,29 +185,47 @@ impl Engine {
             .collect()
     }
 
-    /// The object of table slot `slot` (the `object` of a capture record), if it has a sphere.
+    /// The object of table slot `slot` (the `object` of a pick or capture record), if it has a
+    /// bounding sphere. Runs in O(1) directly from the table slot without scanning other objects.
     pub fn object_at_slot(&self, slot: usize) -> Option<ObjectSphere> {
-        self.object_spheres()
-            .into_iter()
-            .find(|o| self.objects.slot_of(o.id) == Some(slot))
+        let (id, name) = self.objects.slot_entry(slot)?;
+        let sphere = self.gpu_objects().get(slot)?.bound;
+        (sphere[3] > 0.0).then(|| ObjectSphere {
+            id,
+            name: name.to_owned(),
+            sphere,
+        })
     }
 
     /// Exact picking: the table slot of the object visible at pixel `(x, y)` of the frame, or
     /// `None` for background (nothing within [`PICK_RADIUS_PX`] pixels).
     ///
-    /// Costs one extra capture frame of the current state: no simulation step, the camera and
-    /// frame counter of the last presented frame (`accum_frame - 1`, saturating: before any
-    /// frame was presented the counter is 0, the one the first render uses), so the samples are
-    /// those the user sees.
+    /// When the last rendered opaque frame is still current (no state mutations since `render` and
+    /// no additive groups in that frame), resolves in O(1) via [`pck_gpu::Kernel::pick_at`] from
+    /// the finalized visibility buffer without allocating a capture buffer. Otherwise falls back
+    /// to a diagnostic capture pass of the current state (`accum_frame - 1`, saturating).
     ///
     /// # Errors
-    /// [`EngineError::Gpu`] when the capture fails; [`EngineError::Config`] when the kernel's
-    /// valid-sample counter exceeds the records read back (a truncated capture must not decide
-    /// a pick).
+    /// [`EngineError::Gpu`] when the GPU pick or fallback capture fails; [`EngineError::Config`]
+    /// when a fallback capture's valid-sample counter exceeds the records read back.
     pub fn pick_exact(&mut self, x: u32, y: u32) -> Result<Option<usize>, EngineError> {
         let (width, height) = (self.scene.render.width, self.scene.render.height);
         if x >= width || y >= height {
             return Ok(None);
+        }
+        if !self.pick_dirty && !self.last_render_has_additive {
+            if let Some(mode) = self.last_render_mode {
+                let slot = self.kernel.pick_at(
+                    &self.ctx,
+                    &self.buffers,
+                    &self.group_descs,
+                    mode,
+                    x,
+                    y,
+                    PICK_RADIUS_PX,
+                )?;
+                return Ok(slot.map(|o| o as usize));
+            }
         }
         let records = self.capture_at(self.accum_frame.saturating_sub(1))?;
         let valid = self.kernel.stats(&self.ctx)?.valid;
@@ -224,21 +243,26 @@ impl Engine {
     /// position *binding* stays installed and overrides this on the next step (callers that
     /// drag rewrite the position after every step). False for an unknown id.
     pub fn move_object(&mut self, id: ObjectId, position: [f32; 3]) -> bool {
-        self.runtime.set_position(id, position)
+        let moved = self.runtime.set_position(id, position);
+        if moved {
+            self.pick_dirty = true;
+        }
+        moved
     }
 
     /// Replaces the script of the object `object` (from the scene file or added at run time)
-    /// with `source`, keeping its asset, current source, position, rotation, scale, clock speed,
-    /// paused flag and morph state. The new timeline starts from time 0; script parameters
-    /// restart at their declared defaults.
+    /// with `source`.
     ///
-    /// The source is compiled first, so a compile error leaves the old script running. The
-    /// runtime object is respawned (runtime ids are never reused, so it gets a new
-    /// [`ObjectId`], available from `object_id`), but its object-table entry is rebound in
-    /// place: it keeps its slot, so the GPU record count, the record index
-    /// ([`Engine::object_index`]) and the draw order are unchanged, nothing leaks, and its
-    /// identity map stays with it. The old script's heap slots are released and the new shape
-    /// program reaches the asynchronous JIT.
+    /// The source is compiled and validated first, so an error leaves the old script running.
+    /// When the new script has identical `param` declarations and `timeline` (a `point`-only
+    /// edit), the point program is swapped in place without respawning: the object keeps its
+    /// [`ObjectId`], local clock, mutated parameter values, active tasks/tweens/bindings,
+    /// morph permutation and ascending table order (`objects_ascending`).
+    ///
+    /// When the `timeline` or `param` declarations changed, the runtime object is respawned under
+    /// a new [`ObjectId`] (restarting the timeline at time 0 and parameters at defaults while
+    /// preserving asset, source, transform, clock speed, paused flag, morph state and identity
+    /// map) and its object-table entry is rebound in place at the same slot.
     ///
     /// # Errors
     /// A script compile error, [`EngineError::UnknownAsset`] when the new script references an
@@ -250,9 +274,20 @@ impl Engine {
         crate::scene::check_targets(&|id| self.assets.status(id).is_some(), &script.timeline)?;
         let unknown = || EngineError::UnknownObject(object.to_string());
         let old = self.object_id(object).ok_or_else(unknown)?;
-        let state = self.runtime.state(old).cloned().ok_or_else(unknown)?;
         let mut desc = self.objects.desc(old).cloned().ok_or_else(unknown)?;
         desc.script = Some(source.to_string());
+        if self.runtime.timeline_params_eq(old, &script) {
+            self.objects
+                .replace_point(&self.ctx, &mut self.buffers, old, &desc, &script)?;
+            if let Some(d) = self.scene.objects.iter_mut().find(|d| d.name == object) {
+                d.script = Some(source.to_string());
+            }
+            self.jit.dirty = true;
+            self.force_reset = true;
+            self.pick_dirty = true;
+            return Ok(());
+        }
+        let state = self.runtime.state(old).cloned().ok_or_else(unknown)?;
         let id = self.runtime.spawn(
             &state.name,
             &state.source,
@@ -286,6 +321,7 @@ impl Engine {
         }
         self.jit.dirty = true;
         self.force_reset = true;
+        self.pick_dirty = true;
         self.touch_assets();
         if state.paused {
             self.runtime.set_paused(id, true);

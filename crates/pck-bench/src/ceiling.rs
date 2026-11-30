@@ -218,10 +218,13 @@ fn measure_raw(engine: &mut Engine, args: &CeilingArgs) -> Result<Measured, Engi
             .max_by(|a, b| a.per_s.total_cmp(&b.per_s)),
         best(&atomic),
     ) else {
-        return Err(EngineError::Config(
-            "no direct-kernel cell passed the per-sample validation; there is no eligible ceiling"
-                .into(),
-        ));
+        let worst_depth_bad = direct.iter().map(|c| c.diff.depth_bad).max().unwrap_or(0);
+        let worst_color_bad = direct.iter().map(|c| c.diff.color_bad).max().unwrap_or(0);
+        return Err(EngineError::Config(format!(
+            "no direct-kernel cell passed the per-sample validation; there is no eligible ceiling \
+             (check={check:?}, sample_ok={sample_ok}, worst_depth_bad={worst_depth_bad}, \
+             worst_color_bad={worst_color_bad}, image_tol={image_tolerance:.2})"
+        )));
     };
     let ceilings = Ceilings {
         atomic_per_s: best_atomic.per_s,

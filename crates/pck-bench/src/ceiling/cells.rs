@@ -39,7 +39,15 @@ pub(super) fn depth_of(key: u32) -> f64 {
 }
 
 pub(super) fn colors_differ(a: u32, b: u32) -> bool {
-    (0..3).any(|c| ((a >> (8 * c)) & 255).abs_diff((b >> (8 * c)) & 255) > 1)
+    if a == b {
+        return false;
+    }
+    let ca = pck_core::math::unpack_rgb9e5(a, 255);
+    let cb = pck_core::math::unpack_rgb9e5(b, 255);
+    let exp = (a >> 27).max(b >> 27);
+    let step = f32::from_bits((103 + exp) << 23);
+    let tol = step * 1.01 + 1e-5;
+    (0..3).any(|c| (ca[c] - cb[c]).abs() > tol)
 }
 
 pub(super) fn compare(a: &[u64], b: &[u64]) -> Diff {

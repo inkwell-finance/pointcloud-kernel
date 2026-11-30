@@ -1,7 +1,8 @@
-//! Expression code generator shared by point blocks (GPU) and timeline expressions (host).
+//! Expression lowering from AST to typed SSA ([`SsaFunc`]), shared by point blocks (GPU)
+//! and timeline expressions (host).
 //!
-//! Every value lives in one vec4 register; scalars are splatted. Scratch registers are
-//! `r16..r31`; a register is reused as soon as its value has no further use.
+//! `let` bindings and function parameters simply map names to SSA [`ValueId`]s in the lexical
+//! scope stack, so dead or overwritten bindings consume zero registers.
 
 mod calls;
 mod gen;
@@ -9,28 +10,20 @@ mod gen;
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
-use pck_core::abi::VM_MAX_STEPS;
-use pck_core::isa::{self, OpInfo};
-use pck_core::CoreError;
+use pck_core::isa::OpInfo;
 
-use super::util::{broadcast_ty, ncomp, pos_of, ty_of, type_err, InputDef, INPUTS};
+use super::ssa::{op_by_name, InputId, SsaFunc, ValueId};
+use super::util::{broadcast_ty, ncomp, pos_of, ty_of, type_err};
 use crate::error::ScriptError;
 use crate::ir::{ParamDecl, Ty};
 use crate::parser::{Ast, AstKind, BinOp, FnDef};
 
-/// First scratch register.
-pub(super) const FIRST_TEMP: u8 = 16;
-/// First parameter register; parameter `i` is `FIRST_PARAM + i`.
-pub(super) const FIRST_PARAM: u8 = 8;
-const N_TEMPS: usize = 16;
 /// Deepest nesting of inlined function calls.
 pub(super) const MAX_INLINE_DEPTH: usize = 32;
 /// Maximum expression recursion depth in codegen and timeline blocks.
 pub(super) const MAX_DEPTH: usize = 128;
 /// Maximum AST nodes visited while generating one expression/block.
 const MAX_GEN_WORK: usize = 16_384;
-/// Worst-case word length of a `VM_MAX_STEPS`-instruction program (6 words/op).
-const MAX_CODE_WORDS: usize = VM_MAX_STEPS as usize * 6;
 
 /// Which side the code runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,49 +34,29 @@ pub(super) enum Mode {
     Point,
 }
 
-/// Who frees a value's register.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Own {
-    /// Input register, parameter, or a name bound elsewhere: never freed here.
-    Borrowed,
-    /// Scratch register owned by this value.
-    Temp,
-    /// Pinned entry of the constant cache.
-    Const,
-}
-
-/// A typed value in a register.
+/// A typed SSA value produced during AST lowering.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Val {
-    /// Register holding the value.
-    pub reg: u8,
-    /// Type.
+    /// SSA node id.
+    pub id: ValueId,
+    /// Script-level type at this expression site.
     pub ty: Ty,
-    /// Ownership of the register.
-    pub own: Own,
 }
 
-#[derive(Clone, Copy)]
-enum Slot {
-    Free,
-    Temp,
-    Const { bits: u32, pins: u32 },
-}
-
-/// Code generator state for one block or one timeline expression.
+/// AST-to-SSA lowering state for one point block or one timeline expression.
 pub(super) struct Cg<'a> {
     fns: &'a HashMap<String, FnDef>,
     params: &'a [ParamDecl],
     mode: Mode,
-    /// Emitted plain bytecode (constants still `const1`).
-    pub code: Vec<u32>,
-    slots: [Slot; N_TEMPS],
+    /// Emitted typed SSA function.
+    pub func: SsaFunc,
     scopes: Vec<HashMap<String, Val>>,
+    /// Updated SSA value of `size` after an explicit `size = ...;` assignment in a `point` block.
+    current_size: Option<Val>,
     /// True once any `b.*` input has been read.
     pub uses_b: bool,
-    /// True once the point `time` input (`r7.y`) has been read.
+    /// True once the point `time` input (`r7.y`) has been read (recorded before DCE).
     pub reads_time: bool,
-    steps: u32,
     gen_depth: usize,
     gen_work: usize,
 }
@@ -99,21 +72,14 @@ impl<'a> Cg<'a> {
             fns,
             params,
             mode,
-            code: Vec::new(),
-            slots: [Slot::Free; N_TEMPS],
+            func: SsaFunc::new(),
             scopes: vec![HashMap::new()],
+            current_size: None,
             uses_b: false,
             reads_time: false,
-            steps: 0,
             gen_depth: 0,
             gen_work: 0,
         }
-    }
-
-    /// Forgets every scratch register and every binding: user code is finished.
-    pub(super) fn reset_scratch(&mut self) {
-        self.slots = [Slot::Free; N_TEMPS];
-        self.scopes = vec![HashMap::new()];
     }
 
     /// Binds `name` in the innermost scope for the rest of the block.
@@ -123,177 +89,76 @@ impl<'a> Cg<'a> {
         }
     }
 
+    /// Records an updated `size` output so later unshadowed reads of `size` see it.
+    pub(super) fn set_current_size(&mut self, val: Val) {
+        self.current_size = Some(val);
+    }
+
+    /// Emits an ISA op node into [`Self::func`] (enforcing pre-fold `VM_MAX_STEPS`).
     pub(super) fn emit_op(
         &mut self,
-        op: &OpInfo,
-        dst: u8,
-        regs: &[u8],
-        imm: &[u32],
-    ) -> Result<(), ScriptError> {
-        let next_steps = self.steps + 1;
-        let words = 1 + usize::from(op.operands >= 3) + usize::from(op.imm_words);
-        if next_steps > VM_MAX_STEPS || self.code.len() + words > MAX_CODE_WORDS {
-            return Err(ScriptError::Limit(format!(
-                "program exceeds {VM_MAX_STEPS} instructions"
-            )));
-        }
-        self.steps = next_steps;
-        isa::encode(op, dst, regs, imm, &mut self.code);
-        Ok(())
-    }
-
-    /// Emits the structural op `name` (looked up in the table).
-    pub(super) fn emit(
-        &mut self,
-        name: &str,
-        dst: u8,
-        regs: &[u8],
-        imm: &[u32],
-    ) -> Result<(), ScriptError> {
-        let op = isa::op_by_name(name).ok_or_else(|| {
-            ScriptError::Core(CoreError::InvalidProgram(format!(
-                "op table has no `{name}`"
-            )))
-        })?;
-        self.emit_op(op, dst, regs, imm)
-    }
-
-    /// Allocates a scratch register, evicting an unpinned cached constant if none is free.
-    pub(super) fn alloc(&mut self) -> Result<u8, ScriptError> {
-        let idx = self
-            .slots
-            .iter()
-            .position(|s| matches!(s, Slot::Free))
-            .or_else(|| {
-                self.slots
-                    .iter()
-                    .position(|s| matches!(s, Slot::Const { pins: 0, .. }))
-            })
-            .ok_or_else(|| ScriptError::Limit("out of scratch registers (r16..r31)".to_string()))?;
-        self.slots[idx] = Slot::Temp;
-        let idx =
-            u8::try_from(idx).map_err(|_| ScriptError::Limit("register index".to_string()))?;
-        Ok(FIRST_TEMP + idx)
-    }
-
-    /// Gives back what `v` owns.
-    pub(super) fn release(&mut self, v: Val) {
-        let Some(slot) = v
-            .reg
-            .checked_sub(FIRST_TEMP)
-            .and_then(|i| self.slots.get_mut(usize::from(i)))
-        else {
-            return;
-        };
-        match v.own {
-            Own::Temp => *slot = Slot::Free,
-            Own::Const => {
-                if let Slot::Const { pins, .. } = slot {
-                    *pins = pins.saturating_sub(1);
-                }
-            }
-            Own::Borrowed => {}
-        }
-    }
-
-    /// A scalar constant, shared with earlier identical constants while one is still cached.
-    pub(super) fn constant(&mut self, value: f32) -> Result<Val, ScriptError> {
-        let bits = value.to_bits();
-        let hit = self
-            .slots
-            .iter()
-            .position(|s| matches!(s, Slot::Const { bits: b, .. } if *b == bits));
-        if let Some(i) = hit {
-            if let Slot::Const { pins, .. } = &mut self.slots[i] {
-                *pins += 1;
-            }
-            let reg = FIRST_TEMP + u8::try_from(i).unwrap_or(0);
-            return Ok(Val {
-                reg,
-                ty: Ty::Scalar,
-                own: Own::Const,
-            });
-        }
-        let reg = self.alloc()?;
-        if let Some(slot) = self.slots.get_mut(usize::from(reg - FIRST_TEMP)) {
-            *slot = Slot::Const { bits, pins: 1 };
-        }
-        self.emit("const1", reg, &[], &[bits])?;
-        Ok(Val {
-            reg,
-            ty: Ty::Scalar,
-            own: Own::Const,
-        })
-    }
-
-    /// `reg`'s lane `lane` splatted into a fresh scalar temporary.
-    pub(super) fn splat_lane(&mut self, reg: u8, lane: u8) -> Result<Val, ScriptError> {
-        let dst = self.alloc()?;
-        self.emit("swizzle", dst, &[reg], &[u32::from(lane) * 0x55])?;
-        Ok(Val {
-            reg: dst,
-            ty: Ty::Scalar,
-            own: Own::Temp,
-        })
-    }
-
-    /// A fresh temporary holding a copy of `v`.
-    pub(super) fn copy(&mut self, v: Val) -> Result<Val, ScriptError> {
-        let dst = self.alloc()?;
-        self.emit("mov", dst, &[v.reg], &[])?;
-        Ok(Val {
-            reg: dst,
-            ty: v.ty,
-            own: Own::Temp,
-        })
-    }
-
-    /// Assembles `lanes` (value, component) into one register with `combine`; releases `srcs`.
-    fn combine_lanes(
-        &mut self,
-        lanes: &[(Val, u8)],
-        srcs: &[Val],
+        op: &'static OpInfo,
+        args: &[ValueId],
+        imm: u32,
         ty: Ty,
     ) -> Result<Val, ScriptError> {
-        let mut regs = Vec::with_capacity(4);
-        let mut temps = Vec::new();
-        for (v, k) in lanes {
-            if *k == 0 {
-                regs.push(v.reg);
+        let id = self.func.push_isa(op, args, imm, ty)?;
+        Ok(Val { id, ty })
+    }
+
+    /// Emits the structural ISA op `name`.
+    pub(super) fn emit_by_name(
+        &mut self,
+        name: &str,
+        args: &[ValueId],
+        imm: u32,
+        ty: Ty,
+    ) -> Result<Val, ScriptError> {
+        let op = op_by_name(name)?;
+        self.emit_op(op, args, imm, ty)
+    }
+
+    /// Emits a scalar constant node.
+    pub(super) fn constant(&mut self, value: f32) -> Result<Val, ScriptError> {
+        let id = self.func.push_const_scalar(value)?;
+        Ok(Val { id, ty: Ty::Scalar })
+    }
+
+    /// Emits a built-in input node.
+    pub(super) fn input(&mut self, inp: InputId, ty: Ty) -> Result<Val, ScriptError> {
+        let id = self.func.push_input(inp, ty)?;
+        Ok(Val { id, ty })
+    }
+
+    /// Splats lane `lane` of `v` into a scalar SSA value.
+    fn splat_lane(&mut self, v: ValueId, lane: u8) -> Result<ValueId, ScriptError> {
+        Ok(self
+            .emit_by_name("swizzle", &[v], u32::from(lane) * 0x55, Ty::Scalar)?
+            .id)
+    }
+
+    /// Assembles `lanes` `(value, component)` into one value with `combine`.
+    fn combine_lanes(&mut self, lanes: &[(Val, u8)], ty: Ty) -> Result<Val, ScriptError> {
+        let mut ids = Vec::with_capacity(4);
+        for &(v, k) in lanes {
+            if k == 0 {
+                ids.push(v.id);
             } else {
-                let t = self.splat_lane(v.reg, *k)?;
-                regs.push(t.reg);
-                temps.push(t);
+                ids.push(self.splat_lane(v.id, k)?);
             }
         }
-        let last = regs.last().copied().unwrap_or(0);
-        regs.resize(4, last);
-        for t in temps {
-            self.release(t);
-        }
-        for s in srcs {
-            self.release(*s);
-        }
-        let dst = self.alloc()?;
-        self.emit("combine", dst, &regs, &[])?;
-        Ok(Val {
-            reg: dst,
-            ty,
-            own: Own::Temp,
-        })
+        let last = ids.last().copied().unwrap_or(ValueId(0));
+        ids.resize(4, last);
+        self.emit_by_name("combine", &ids, 0, ty)
     }
 
-    /// Extends a vec2 to four defined lanes (zeros after the second) and releases it.
+    /// Extends a `vec2` to four defined lanes (zeros in `.zw`) for non-componentwise ops.
     fn pad_vec2(&mut self, v: Val) -> Result<Val, ScriptError> {
         let zero = self.constant(0.0)?;
-        self.combine_lanes(
-            &[(v, 0), (v, 1), (zero, 0), (zero, 0)],
-            &[v, zero],
-            Ty::Vec4,
-        )
+        self.combine_lanes(&[(v, 0), (v, 1), (zero, 0), (zero, 0)], Ty::Vec4)
     }
 
-    /// Applies a binary operator to two generated operands; releases both.
+    /// Applies a binary operator to two lowered operands.
     pub(super) fn binary(
         &mut self,
         op: BinOp,
@@ -312,16 +177,8 @@ impl<'a> Cg<'a> {
             BinOp::Ge => ("step", true),
         };
         let ty = broadcast_ty(&[l.ty, r.ty], at)?;
-        let regs = if swap { [r.reg, l.reg] } else { [l.reg, r.reg] };
-        self.release(l);
-        self.release(r);
-        let dst = self.alloc()?;
-        self.emit(name, dst, &regs, &[])?;
-        Ok(Val {
-            reg: dst,
-            ty,
-            own: Own::Temp,
-        })
+        let args = if swap { [r.id, l.id] } else { [l.id, r.id] };
+        self.emit_by_name(name, &args, 0, ty)
     }
 
     fn is_bound(&self, name: &str) -> bool {
@@ -329,52 +186,36 @@ impl<'a> Cg<'a> {
             || self.params.iter().any(|p| p.name == name)
     }
 
-    fn read_input(&mut self, def: &InputDef) -> Result<Val, ScriptError> {
-        if def.reg == 7 && def.lane == Some(1) {
-            self.reads_time = true;
-        }
-        match def.lane {
-            None => Ok(Val {
-                reg: def.reg,
-                ty: def.ty,
-                own: Own::Borrowed,
-            }),
-            Some(k) => self.splat_lane(def.reg, k),
-        }
-    }
-
     fn ident(&mut self, node: &Ast, name: &str) -> Result<Val, ScriptError> {
-        if let Some(v) = self.scopes.last().and_then(|s| s.get(name)) {
-            return Ok(Val {
-                own: Own::Borrowed,
-                ..*v
-            });
+        if let Some(&v) = self.scopes.last().and_then(|s| s.get(name)) {
+            return Ok(v);
         }
-        let param = self.params.iter().position(|p| p.name == name);
-        if let Some(i) = param {
-            let reg = u8::try_from(i)
-                .ok()
-                .and_then(|i| FIRST_PARAM.checked_add(i))
-                .ok_or_else(|| ScriptError::Limit("parameter register".to_string()))?;
-            return Ok(Val {
-                reg,
-                ty: self.params[i].ty,
-                own: Own::Borrowed,
-            });
+        if let Some(i) = self.params.iter().position(|p| p.name == name) {
+            let idx = u8::try_from(i)
+                .map_err(|_| ScriptError::Limit("parameter register".to_string()))?;
+            return self.input(InputId::Param(idx), self.params[i].ty);
         }
         match name {
             "PI" => return self.constant(PI),
             "TAU" => return self.constant(TAU),
             _ => {}
         }
-        if let Some(def) = INPUTS.iter().find(|d| d.ns.is_empty() && d.name == name) {
-            if self.mode == Mode::Host && name != "time" {
+        if self.mode == Mode::Point && name == "size" {
+            if let Some(v) = self.current_size {
+                return Ok(v);
+            }
+        }
+        if let Some(inp) = InputId::lookup("", name) {
+            if self.mode == Mode::Host && inp != InputId::Time {
                 return Err(type_err(
                     pos_of(node),
                     format!("point input `{name}` is not available in a timeline expression"),
                 ));
             }
-            return self.read_input(def);
+            if inp == InputId::Time {
+                self.reads_time = true;
+            }
+            return self.input(inp, inp.default_ty());
         }
         Err(type_err(
             pos_of(node),
@@ -391,9 +232,7 @@ impl<'a> Cg<'a> {
         if let AstKind::Ident(ns) = &base.kind {
             if (ns == "a" || ns == "b") && !self.is_bound(ns) {
                 let at = pos_of(node);
-                let def = INPUTS
-                    .iter()
-                    .find(|d| d.ns == ns && d.name == name)
+                let inp = InputId::lookup(ns, name)
                     .ok_or_else(|| type_err(at, format!("unknown input `{ns}.{name}`")))?;
                 if self.mode == Mode::Host {
                     return Err(type_err(
@@ -404,7 +243,7 @@ impl<'a> Cg<'a> {
                     ));
                 }
                 self.uses_b |= ns == "b";
-                return self.read_input(def).map(Some);
+                return self.input(inp, inp.default_ty()).map(Some);
             }
         }
         Ok(None)
@@ -424,8 +263,11 @@ impl<'a> Cg<'a> {
             ));
         }
         let ty = ty_of(idx.len()).unwrap_or(Ty::Vec4);
-        if idx.len() == n && idx.iter().zip(0u8..).all(|(i, k)| *i == k) {
-            return Ok(Val { ty, ..v });
+        if v.ty == Ty::Scalar {
+            return Ok(Val { id: v.id, ty });
+        }
+        if idx.len() >= 2 && idx.iter().zip(0u8..).all(|(i, k)| *i == k) {
+            return Ok(Val { id: v.id, ty });
         }
         let last = idx.last().copied().unwrap_or(0);
         let packed = idx
@@ -436,13 +278,6 @@ impl<'a> Cg<'a> {
                 (acc | (u32::from(*i) << shift), shift + 2)
             })
             .0;
-        self.release(v);
-        let dst = self.alloc()?;
-        self.emit("swizzle", dst, &[v.reg], &[packed])?;
-        Ok(Val {
-            reg: dst,
-            ty,
-            own: Own::Temp,
-        })
+        self.emit_by_name("swizzle", &[v.id], packed, ty)
     }
 }

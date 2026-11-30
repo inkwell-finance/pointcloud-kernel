@@ -411,7 +411,7 @@ pub(super) fn update<'a>(
     out.instance_count = 0;
     out.logical_points = 0;
     out.visible_objects = 0;
-    let mut jit_memo: Option<(u64, bool)> = None;
+    let mut jit_memo: Option<(u64, bool, bool)> = None;
     for (slot, entry) in table.entries.iter_mut().enumerate() {
         let state = states.next().flatten();
         let ready = state.filter(|st| prepare(entry, st, inputs, &frame, &mut counters));
@@ -444,14 +444,15 @@ pub(super) fn update<'a>(
         out.instance_count = out.instance_count.saturating_add(obj.lod[2]);
         obj.mode[0] = 0;
         if drawn {
+            let additive = entry.desc.blend == BlendDesc::Additive;
             let program = match entry.shape {
                 Some(_) if force_vm => Program::Vm,
                 Some(h) => {
                     let ready = match jit_memo {
-                        Some((m, v)) if m == h => v,
+                        Some((m, a, v)) if m == h && a == additive => v,
                         _ => {
-                            let v = (inputs.jit_ready)(h);
-                            jit_memo = Some((h, v));
+                            let v = (inputs.jit_ready)(h, additive);
+                            jit_memo = Some((h, additive, v));
                             v
                         }
                     };
@@ -464,10 +465,7 @@ pub(super) fn update<'a>(
                 None if force_vm => Program::Vm,
                 None => Program::Unscripted,
             };
-            let key = GroupKey {
-                additive: entry.desc.blend == BlendDesc::Additive,
-                program,
-            };
+            let key = GroupKey { additive, program };
             obj.mode[0] = group_index(&mut out.groups, key, blends);
             out.logical_points += logical;
             out.visible_objects += 1;

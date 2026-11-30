@@ -78,9 +78,9 @@ impl Interaction {
     /// Left button down at `cursor`. Returns true when an object was hit (the press then
     /// belongs to the object, not to the orbit camera).
     ///
-    /// The hit comes from `Engine::pick_exact` (one capture frame: the object whose sample is
-    /// visible at the pixel). Only when that capture fails is the bounding-sphere `pick` used
-    /// instead, with a warning.
+    /// The hit comes from O(1) visibility-ID picking via `Engine::pick_exact` (with O(1)
+    /// `Engine::object_at_slot` lookup, falling back to a diagnostic capture only when needed).
+    /// Only when exact picking fails is the bounding-sphere `pick` used instead, with a warning.
     pub fn press(&mut self, engine: &mut Engine, cursor: (f64, f64), window: (u32, u32)) -> bool {
         self.grab = None;
         self.picked = None;

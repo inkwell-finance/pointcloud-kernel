@@ -20,6 +20,7 @@ struct CeilLeaf {
     obj_seed: u32,
     ident: u32,
     ident_u: f32,
+    t155: f32,
     a_prim: u32,
     a_frag: u32,
     a_count: u32,
@@ -66,19 +67,28 @@ fn ceil_mix(a: vec3<f32>, b: vec3<f32>, e: f32) -> vec3<f32> {
     return select(a + (b - a) * e, b, e == 1.0);
 }
 
-fn ceil_srgb_encode(c: f32) -> f32 {
-    let x = clamp(c, 0.0, 1.0);
-    if (x <= 0.0031308) {
-        return 12.92 * x;
+// Transcendental-free, division-free, NaN-safe IEEE/Khronos RGB9E5 linear HDR packer.
+// Matches `pack_rgb9e5` in `pck-gpu/src/shaders/raster.wgsl` bit-for-bit.
+fn ceil_pack_rgb9e5(c: vec3<f32>) -> u32 {
+    let rgb = select(vec3<f32>(0.0), min(c, vec3<f32>(65408.0)), c > vec3<f32>(0.0));
+    let max_c = max(max(rgb.x, rgb.y), rgb.z);
+    if (!(max_c > 0.0)) {
+        return 0u;
     }
-    return 1.055 * pow(x, 1.0 / 2.4) - 0.055;
-}
-
-fn ceil_pack_srgb8(c: vec3<f32>) -> u32 {
-    let r = u32(round(ceil_srgb_encode(c.x) * 255.0));
-    let g = u32(round(ceil_srgb_encode(c.y) * 255.0));
-    let b = u32(round(ceil_srgb_encode(c.z) * 255.0));
-    return r | (g << 8u) | (b << 16u) | (255u << 24u);
+    let be = bitcast<u32>(max_c) >> 23u;
+    var exp = min(select(0u, be - 111u, be > 111u), 31u);
+    var inv_scale = bitcast<f32>((151u - exp) << 23u);
+    if (max_c * inv_scale >= 511.5 && exp < 31u) {
+        exp = exp + 1u;
+        inv_scale = bitcast<f32>((151u - exp) << 23u);
+    }
+    let scaled = rgb * inv_scale;
+    let fl = floor(scaled);
+    let q = min(
+        vec3<u32>(fl) + select(vec3<u32>(0u), vec3<u32>(1u), (scaled - fl) >= vec3<f32>(0.5)),
+        vec3<u32>(511u),
+    );
+    return q.x | (q.y << 9u) | (q.z << 18u) | (exp << 27u);
 }
 
 // Decodes lane `lane` (0..WORKGROUP_SIZE) of the tile `item.tile` of its node.
@@ -143,6 +153,7 @@ fn ceil_leaf(item: WorkItem, c: u32) -> CeilLeaf {
         out.ident = words[(*o).mode.w + leaf];
     }
     out.ident_u = (f32(out.ident) + 0.5) / f32(1u << (*o).atlas_a.w);
+    out.t155 = 1.55 * (*o).anim.x;
     var leaf_b = leaf;
     if ((*o).ids.x != NONE) {
         leaf_b = words[(*o).ids.x + leaf];
@@ -174,8 +185,9 @@ fn ceil_sample(lf: CeilLeaf, j: u32) -> Shaded {
     let b = ceil_to_world((*o).model_b, (*o).norm_b, sample_leaf_frags(lf.b_prim, lf.b_frag, lf.b_count, luv.x, luv.y));
 
     // The morph of R: l, e, position, colour, normal.
-    let t = (*o).anim.x;
-    let l = min(max(1.55 * t - 0.55 * seed.w, 0.0), 1.0);
+    // `lf.t155` is hoisted per lane (matching staged JIT's ObjectFrame hoist of `1.55 * t`),
+    // and `fma(-0.55, seed.w, lf.t155)` preserves the same single-FMA contraction order.
+    let l = min(max(fma(-0.55, seed.w, lf.t155), 0.0), 1.0);
     let e = l * l * l * (l * (6.0 * l - 15.0) + 10.0);
     let pos = ceil_mix(a.pos, b.pos, e) + 0.1 * seed.dir * sin(3.1415927410125732 * e);
     let color = ceil_mix(a.color.xyz, b.color.xyz, e);
@@ -220,6 +232,6 @@ fn ceil_sample(lf: CeilLeaf, j: u32) -> Shaded {
     out.ok = true;
     out.pix = py * width + px;
     out.inv = ~bitcast<u32>(d);
-    out.col = ceil_pack_srgb8(lit);
+    out.col = ceil_pack_rgb9e5(lit);
     return out;
 }

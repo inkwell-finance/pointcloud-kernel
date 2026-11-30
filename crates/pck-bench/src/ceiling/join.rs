@@ -117,8 +117,7 @@ pub(super) fn join(
     for (p, (count, best)) in winners {
         out.ties += u64::from(count > 1);
         let product_col = vis.get(p as usize).map_or(0, |w| *w as u32);
-        let differs = (0..3)
-            .any(|ch| ((best >> (8 * ch)) & 255).abs_diff((product_col >> (8 * ch)) & 255) > 1);
+        let differs = super::cells::colors_differ(best, product_col);
         out.colour_bad += u64::from(differs);
     }
     out.missing_in_direct = (capture.len() as u64).saturating_sub(out.matched);

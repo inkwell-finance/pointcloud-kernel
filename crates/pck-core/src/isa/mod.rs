@@ -7,12 +7,16 @@ mod ops;
 mod shape;
 pub mod trig;
 mod wgsl;
+mod wgsl_emit;
+mod wgsl_ssa;
 mod wgsl_strict;
 
 pub use ops::OPS;
 pub use shape::{shape_hash, split_constants};
-pub use wgsl::{
-    wgsl_helpers, wgsl_jit, wgsl_jit_scalar, wgsl_vm, WGSL_HELPERS, WGSL_JIT_SCALAR_MARKER,
+pub use wgsl::{wgsl_helpers, wgsl_jit, wgsl_vm, WGSL_HELPERS};
+pub use wgsl_emit::{
+    parse_wgsl_staged, wgsl_jit_scalar, wgsl_jit_staged, StagedWgsl, WGSL_JIT_SCALAR_MARKER,
+    WGSL_JIT_STAGED_MARKER,
 };
 
 /// GPU shader math profile for the ISA helper library.

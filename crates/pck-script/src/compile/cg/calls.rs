@@ -2,7 +2,8 @@
 
 use pck_core::isa::{self, OpInfo, ResultKind};
 
-use super::{Cg, Own, Val};
+use super::{Cg, Val};
+use crate::compile::ssa::ValueId;
 use crate::compile::util::{broadcast_ty, ncomp, pos_of, type_err};
 use crate::error::ScriptError;
 use crate::ir::Ty;
@@ -39,20 +40,6 @@ pub(super) fn lookup_op(
 }
 
 impl Cg<'_> {
-    pub(super) fn finish_call_fn(&mut self, mut res: Val, vals: Vec<Val>) -> Val {
-        // A result that merely aliases an argument register takes over that argument's ownership.
-        let mut transferred = res.own != Own::Borrowed;
-        for v in vals {
-            if !transferred && v.own != Own::Borrowed && v.reg == res.reg {
-                res.own = v.own;
-                transferred = true;
-            } else {
-                self.release(v);
-            }
-        }
-        res
-    }
-
     pub(super) fn finish_construct(
         &mut self,
         node: &Ast,
@@ -63,7 +50,7 @@ impl Cg<'_> {
         let total: usize = vals.iter().map(|v| ncomp(v.ty)).sum();
         if let [only] = vals {
             if only.ty == Ty::Scalar || total == want {
-                return Ok(Val { ty, ..*only });
+                return Ok(Val { id: only.id, ty });
             }
         }
         if total != want {
@@ -76,7 +63,7 @@ impl Cg<'_> {
             .iter()
             .flat_map(|v| (0..ncomp(v.ty)).map(move |k| (*v, u8::try_from(k).unwrap_or(0))))
             .collect();
-        self.combine_lanes(&lanes, vals, ty)
+        self.combine_lanes(&lanes, ty)
     }
 
     pub(super) fn finish_call_op(
@@ -104,17 +91,8 @@ impl Cg<'_> {
                 }
             }
         }
-        let regs: Vec<u8> = vals.iter().map(|v| v.reg).collect();
-        for v in vals {
-            self.release(v);
-        }
-        let dst = self.alloc()?;
-        self.emit_op(op, dst, &regs, &[])?;
-        Ok(Val {
-            reg: dst,
-            ty,
-            own: Own::Temp,
-        })
+        let ids: Vec<ValueId> = vals.iter().map(|v| v.id).collect();
+        self.emit_op(op, &ids, 0, ty)
     }
 }
 

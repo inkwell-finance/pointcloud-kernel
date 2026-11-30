@@ -384,7 +384,7 @@ fn run(canonical: bool) {
             assets: &world.assets,
             camera,
             render: &render,
-            jit_ready: &|_| false,
+            jit_ready: &|_, _| false,
             asset_epoch: epoch,
             canonical,
         };

@@ -44,7 +44,7 @@ impl Probe {
     }
 
     /// A probe whose `POINT_PROGRAM` slot is replaced by `wgsl_body` (the specialized path;
-    /// the body is `pck_core::isa::wgsl_jit(shape_code)` or `wgsl_jit_scalar(shape_code)`).
+    /// supports `wgsl_jit`, `wgsl_jit_scalar`, and `wgsl_jit_staged`).
     pub fn with_program(
         ctx: &GpuContext,
         scene: &SceneBuffers,
@@ -52,11 +52,7 @@ impl Probe {
         wgsl_body: &str,
     ) -> Result<Self, GpuError> {
         let mut specialized = composer.clone();
-        specialized.define("NO_VM");
-        if wgsl_body.starts_with(pck_core::isa::WGSL_JIT_SCALAR_MARKER) {
-            specialized.define("JIT_SCALAR");
-        }
-        specialized.set_slot("POINT_PROGRAM", wgsl_body);
+        crate::passes::raster::configure_jit_composer(&mut specialized, wgsl_body, false);
         Self::build(ctx, scene, &specialized)
     }
 
@@ -90,7 +86,7 @@ impl Probe {
                 module: &module,
                 entry_point: Some("main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                cache: None,
+                cache: ctx.pipeline_cache(),
             });
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(GpuError::Shader {

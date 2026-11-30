@@ -62,6 +62,7 @@ impl Engine {
             self.await_transport(id, target)?;
         }
         self.runtime.set_morph(id, target, t);
+        self.pick_dirty = true;
         self.process_events()
     }
 
@@ -103,6 +104,7 @@ impl Engine {
     ) -> Result<(), EngineError> {
         self.touch_assets();
         self.host_generation += 1;
+        self.pick_dirty = true;
         self.assets.set_transport(from, to, fitted, transport)
     }
 
@@ -120,6 +122,7 @@ impl Engine {
     pub fn set_paused(&mut self, object: &str, paused: bool) -> Result<(), EngineError> {
         let id = self.require_object(object)?;
         self.runtime.set_paused(id, paused);
+        self.pick_dirty = true;
         Ok(())
     }
 
@@ -181,6 +184,7 @@ impl Engine {
         self.by_name.insert(desc.name.clone(), id);
         self.set_fitted(id, desc.fit.is_some());
         self.jit.dirty = true;
+        self.pick_dirty = true;
         self.touch_assets();
         Ok(id)
     }
@@ -276,15 +280,26 @@ impl Engine {
         if profile_changed {
             self.probe = None;
             self.math_profile = new_profile;
+            self.jit.requested.clear();
+            self.jit.failed.clear();
+            self.jit.dirty = true;
+        }
+        if render.mode != self.scene.render.mode {
+            self.jit.dirty = true;
         }
         if render.exec != self.scene.render.exec && render.exec != ExecDesc::Vm {
             let kernel = &self.kernel;
-            self.jit.requested.retain(|h| kernel.has_program(*h));
+            self.jit.requested.retain(|&h, mask| {
+                *mask = super::jit::installed_mask(kernel, h, *mask);
+                *mask != 0
+            });
+            self.jit.failed.clear();
             self.jit.dirty = true;
         }
         setup::apply_post(&mut self.kernel, &render);
         self.scene.render = render;
         self.force_reset = true;
+        self.pick_dirty = true;
         Ok(())
     }
 }
